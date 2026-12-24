@@ -1,0 +1,161 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root,
+:root.dark {
+  --clio-bg: #000000;
+  --clio-surface: #0a0809;
+  --clio-surface-hover: rgba(255, 255, 255, 0.025);
+  --clio-fg: #f4efe6;
+  --clio-muted: rgba(244, 239, 230, 0.56);
+  --clio-subtle: rgba(244, 239, 230, 0.38);
+  --clio-border: rgba(244, 239, 230, 0.09);
+  --clio-border-strong: rgba(198, 161, 91, 0.34);
+  --clio-gold: #e5c88b;
+  --clio-gold-dim: #c6a15b;
+  --clio-crimson: #b91c3c;
+  --clio-crimson-bright: #df3655;
+  --clio-verdigris: #4cc3b3;
+  --clio-capsule: rgba(9, 8, 9, 0.8);
+  --clio-glass: rgba(12, 10, 11, 0.65);
+  --clio-header-scrolled: rgba(0, 0, 0, 0.86);
+}
+
+:root.light {
+  --clio-bg: #f6f1e7;
+  --clio-surface: #eee6d6;
+  --clio-surface-hover: rgba(24, 19, 14, 0.035);
+  --clio-fg: #18130e;
+  --clio-muted: #5c4c3c;
+  --clio-subtle: #7e6b56;
+  --clio-border: rgba(24, 19, 14, 0.12);
+  --clio-border-strong: rgba(154, 116, 52, 0.42);
+  --clio-gold: #8e6628;
+  --clio-gold-dim: #9a7434;
+  --clio-crimson: #9e1832;
+  --clio-crimson-bright: #b91c3c;
+  --clio-verdigris: #1a655b;
+  --clio-capsule: rgba(246, 241, 231, 0.86);
+  --clio-glass: rgba(238, 230, 214, 0.78);
+  --clio-header-scrolled: rgba(246, 241, 231, 0.9);
+}
+
+@layer base {
+  html {
+    background-color: var(--clio-bg);
+    color: var(--clio-fg);
+    scroll-behavior: smooth;
+    font-family: 'DM Sans', system-ui, sans-serif;
+    transition: background-color 0.35s ease, color 0.35s ease;
+  }
+
+  body {
+    background-color: var(--clio-bg);
+    color: var(--clio-fg);
+    overflow-x: clip;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--clio-bg);
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: rgba(198, 161, 91, 0.32);
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(185, 28, 60, 0.6);
+  }
+}
+
+.edge-fade-y {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 18%, black 82%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, black 18%, black 82%, transparent 100%);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.clio-capsule {
+  background: var(--clio-capsule);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--clio-border);
+}
+
+.clio-glass {
+  background: var(--clio-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--clio-border);
+}
+
+/* Antique crimson wax seal */
+.wax-seal {
+  background: radial-gradient(circle at 32% 28%, #df3655 0%, #9e1832 52%, #590b1a 100%);
+  box-shadow:
+    0 10px 24px rgba(104, 16, 34, 0.48),
+    inset 0 2px 4px rgba(255, 195, 205, 0.35),
+    inset 0 -3px 6px rgba(45, 4, 12, 0.65);
+}
+
+@keyframes scrollWheel {
+  0% {
+    transform: translateY(0);
+    opacity: 0.9;
+  }
+  70% {
+    transform: translateY(10px);
+    opacity: 0.2;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 0.9;
+  }
+}
+
+.animate-scroll-wheel {
+  animation: scrollWheel 2.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+/* Authentic 72 BPM systolic/diastolic cardiac lub-dub pulse over Clio's anatomical heart */
+@keyframes cardiacBeat {
+  0%,
+  100% {
+    transform: translate(-50%, -50%) scale(0.92);
+    opacity: 0.35;
+  }
+  14% {
+    transform: translate(-50%, -50%) scale(1.18);
+    opacity: 0.96;
+  }
+  26% {
+    transform: translate(-50%, -50%) scale(0.97);
+    opacity: 0.55;
+  }
+  38% {
+    transform: translate(-50%, -50%) scale(1.11);
+    opacity: 0.88;
+  }
+  58% {
+    transform: translate(-50%, -50%) scale(0.92);
+    opacity: 0.32;
+  }
+}
+
+.animate-cardiac-beat {
+  animation: cardiacBeat 0.86s cubic-bezier(0.25, 0.46, 0.45, 0.94) infinite;
+}
