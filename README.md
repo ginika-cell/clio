@@ -43,7 +43,7 @@ history, shelves, highlights and journal choices are stored only in their own br
 
 1. Sign in at [vercel.com](https://vercel.com) with your GitHub account (the free Hobby plan is enough).
 2. **Add New → Project**, import this repository, and click **Deploy**. Leave the settings as they are:
-   `vercel.json` already sets the build. The first build takes about 10 minutes while it collects papers.
+   `vercel.json` already sets the build. Each build takes about 25 minutes while it collects papers and their full texts.
 3. Turn on the daily update:
    - **Settings → Git → Deploy Hooks**: create a hook (any name, branch `main`) and copy its URL.
    - **Settings → Environment Variables**: add `DEPLOY_HOOK_URL` (the hook URL) and `CRON_SECRET`

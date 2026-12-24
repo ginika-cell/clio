@@ -359,63 +359,63 @@ export async function fetchPaperManuscript(paper) {
   // Start extracting real NIH PMC CDN figures in parallel whenever PMCID is available
   const figuresPromise = pmcid ? extractPmcCdnFigures(pmcid) : Promise.resolve([])
 
+  // Engines 1 & 2 run at the same time and the first full text wins: Europe PMC is sometimes
+  // very slow for new papers, and NCBI can throttle shared hosting IPs, so neither should block the other.
+  const jatsEngines = []
+
   // Engine 1: Europe PMC Full-Text JATS XML (works for both PMC... and PPR... preprints!)
   if (epmcId) {
-    try {
-      const jatsXml = await fetchTextWithTimeout(
-        `https://www.ebi.ac.uk/europepmc/webservices/rest/${epmcId}/fullTextXML`,
-        16000,
-      )
-      const sections = parseJatsBodySections(jatsXml)
-      const references = extractReferencesFromJats(jatsXml)
-      const figures = await figuresPromise
-
-      if (sections.length > 0) {
-        // Prepend Abstract as first chapter if not already included in body
+    jatsEngines.push(
+      (async () => {
+        const jatsXml = await fetchTextWithTimeout(
+          `https://www.ebi.ac.uk/europepmc/webservices/rest/${epmcId}/fullTextXML`,
+          20000,
+        )
+        const sections = parseJatsBodySections(jatsXml)
+        if (sections.length === 0) throw new Error('no sections')
         const hasAbstractSec = sections.some((s) => /^abstract$/i.test(s.heading))
-        const fullSections =
-          !hasAbstractSec && paper.abstract
-            ? [{ id: 'sec-abstract', heading: 'Abstract', paragraphs: [paper.abstract] }, ...sections]
-            : sections
-
         return {
           pmcid,
           source: pmcid ? `PubMed Central (${pmcid})` : `Europe PMC Full Text (${epmcId})`,
           isFullText: true,
-          sections: fullSections,
-          figures,
-          references,
+          sections:
+            !hasAbstractSec && paper.abstract
+              ? [{ id: 'sec-abstract', heading: 'Abstract', paragraphs: [paper.abstract] }, ...sections]
+              : sections,
+          references: extractReferencesFromJats(jatsXml),
         }
-      }
-    } catch {
-      // Fall through to Engine 2
-    }
+      })(),
+    )
   }
 
   // Engine 2: NCBI E-utilities PMC JATS XML (`db=pmc`)
   if (pmcid) {
-    try {
-      const pmcNum = pmcid.replace(/^PMC/i, '')
-      const jatsXml = await fetchTextWithTimeout(
-        `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id=${pmcNum}&retmode=xml&tool=clio&email=${encodeURIComponent(CONTACT_EMAIL)}`,
-        16000,
-      )
-      const sections = parseJatsBodySections(jatsXml)
-      const references = extractReferencesFromJats(jatsXml)
-      const figures = await figuresPromise
-
-      if (sections.length > 0) {
+    jatsEngines.push(
+      (async () => {
+        const pmcNum = pmcid.replace(/^PMC/i, '')
+        const jatsXml = await fetchTextWithTimeout(
+          `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id=${pmcNum}&retmode=xml&tool=clio&email=${encodeURIComponent(CONTACT_EMAIL)}`,
+          20000,
+        )
+        const sections = parseJatsBodySections(jatsXml)
+        if (sections.length === 0) throw new Error('no sections')
         return {
           pmcid,
           source: `NIH PubMed Central (${pmcid})`,
           isFullText: true,
           sections: [{ id: 'sec-abstract', heading: 'Abstract', paragraphs: [paper.abstract] }, ...sections],
-          figures,
-          references,
+          references: extractReferencesFromJats(jatsXml),
         }
-      }
+      })(),
+    )
+  }
+
+  if (jatsEngines.length) {
+    try {
+      const result = await Promise.any(jatsEngines)
+      return { ...result, figures: await figuresPromise }
     } catch {
-      // Fall through to Engine 3
+      // Neither had the full text; fall through to Engine 3
     }
   }
 

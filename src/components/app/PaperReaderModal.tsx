@@ -72,12 +72,14 @@ function loadReaderPrefs(): ReaderPrefs {
   }
 }
 
+// Soft washes in muted pigment tones (ochre, faded rose, sage) with a hairline underline,
+// so highlights mark the text without shouting over it
 const HIGHLIGHT_STYLES: Record<HighlightColor, string> = {
-  gold: 'bg-[#E5C88B]/30 border-b-2 border-[#C6A15B] text-inherit rounded px-0.5 cursor-pointer hover:bg-[#E5C88B]/45',
+  gold: "bg-[#C9A961]/[0.22] shadow-[inset_0_-1px_0_rgba(176,141,74,0.75)] text-inherit rounded-[3px] px-0.5 cursor-pointer transition-colors hover:bg-[#C9A961]/[0.32]",
   crimson:
-    'bg-[#DF3655]/22 border-b-2 border-[#DF3655] text-inherit rounded px-0.5 cursor-pointer hover:bg-[#DF3655]/35',
+    "bg-[#C47A84]/[0.24] shadow-[inset_0_-1px_0_rgba(184,104,116,0.8)] text-inherit rounded-[3px] px-0.5 cursor-pointer transition-colors hover:bg-[#C47A84]/[0.34]",
   verdigris:
-    'bg-[#4CC3B3]/24 border-b-2 border-[#2F9E8F] text-inherit rounded px-0.5 cursor-pointer hover:bg-[#4CC3B3]/38',
+    "bg-[#7FA39A]/[0.24] shadow-[inset_0_-1px_0_rgba(108,150,140,0.8)] text-inherit rounded-[3px] px-0.5 cursor-pointer transition-colors hover:bg-[#7FA39A]/[0.34]",
 }
 
 function renderParagraphWithHighlights(
@@ -590,21 +592,21 @@ export const PaperReaderModal: React.FC<PaperReaderModalProps> = ({
               {...pressProps(() => createSelectionHighlight('gold'))}
               title="Highlight in Gold"
               aria-label="Highlight in Gold"
-              className="w-7 h-7 sm:w-5 sm:h-5 rounded-full bg-[#E5C88B] border border-white/30 hover:scale-110 transition-transform"
+              className="w-7 h-7 sm:w-5 sm:h-5 rounded-full bg-[#C9A961] border border-white/25 hover:scale-110 transition-transform"
             />
             <button
               type="button"
               {...pressProps(() => createSelectionHighlight('crimson'))}
               title="Highlight in Crimson"
               aria-label="Highlight in Crimson"
-              className="w-7 h-7 sm:w-5 sm:h-5 rounded-full bg-[#DF3655] border border-white/30 hover:scale-110 transition-transform"
+              className="w-7 h-7 sm:w-5 sm:h-5 rounded-full bg-[#C47A84] border border-white/25 hover:scale-110 transition-transform"
             />
             <button
               type="button"
               {...pressProps(() => createSelectionHighlight('verdigris'))}
               title="Highlight in Verdigris"
               aria-label="Highlight in Verdigris"
-              className="w-7 h-7 sm:w-5 sm:h-5 rounded-full bg-[#4CC3B3] border border-white/30 hover:scale-110 transition-transform"
+              className="w-7 h-7 sm:w-5 sm:h-5 rounded-full bg-[#7FA39A] border border-white/25 hover:scale-110 transition-transform"
             />
 
             <div className="w-px h-4 bg-white/15 mx-0.5" />

@@ -8,7 +8,7 @@ import path from 'node:path'
 const WORK_DIR = path.resolve(process.env.CLIO_SNAPSHOT_CACHE || 'node_modules/.cache/clio')
 const OUT_DIR = path.resolve('server/snapshot')
 const OUT_FILE = path.join(OUT_DIR, 'clio.sqlite')
-const BUDGET_MS = Number(process.env.CLIO_BUILD_MINUTES || 8) * 60 * 1000
+const BUDGET_MS = Number(process.env.CLIO_BUILD_MINUTES || 20) * 60 * 1000
 const started = Date.now()
 
 process.env.CLIO_DATA_DIR = WORK_DIR
@@ -30,7 +30,7 @@ try {
   console.log(`[snapshot] sync problem (continuing with what we have): ${err?.message || err}`)
 }
 
-await warmManuscriptCache(4, started + BUDGET_MS)
+await warmManuscriptCache(6, started + BUDGET_MS)
 
 db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('snapshot_built_at', ?)`).run(new Date().toISOString())
 db.exec('PRAGMA wal_checkpoint(TRUNCATE)')

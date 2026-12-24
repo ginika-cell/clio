@@ -693,8 +693,10 @@ function fetchAndCacheManuscript(paper) {
   const job = (async () => {
     const manuscript = await fetchPaperManuscript(paper)
     if (READONLY) {
-      if (memoryManuscripts.size > 200) memoryManuscripts.delete(memoryManuscripts.keys().next().value)
-      memoryManuscripts.set(paper.id, manuscript)
+      if (manuscript.isFullText) {
+        if (memoryManuscripts.size > 200) memoryManuscripts.delete(memoryManuscripts.keys().next().value)
+        memoryManuscripts.set(paper.id, manuscript)
+      }
       return manuscript
     }
     db.prepare(
