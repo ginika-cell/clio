@@ -141,7 +141,21 @@ interface SelectionPopoverState {
   sectionHeading: string
   x: number
   y: number
+  /** On touch screens the phone's own Copy/Select menu sits above the text, so ours goes below */
+  below: boolean
 }
+
+// Act on pointer-down so a tap doesn't first clear the text selection (phones do that on tap);
+// keyboard activation still works through click (detail === 0).
+const pressProps = (fn: () => void) => ({
+  onPointerDown: (e: React.PointerEvent) => {
+    e.preventDefault()
+    fn()
+  },
+  onClick: (e: React.MouseEvent) => {
+    if (e.detail === 0) fn()
+  },
+})
 
 interface PaperReaderModalProps {
   paper: MedicalPaper | null
@@ -377,8 +391,13 @@ export const PaperReaderModal: React.FC<PaperReaderModalProps> = ({
     }
 
     const rect = range.getBoundingClientRect()
-    const x = Math.max(120, Math.min(window.innerWidth - 120, rect.left + rect.width / 2))
-    const y = Math.max(64, rect.top - 10)
+    const isTouch = window.matchMedia('(pointer: coarse)').matches
+    const halfWidth = isTouch ? 130 : 110
+    const x = Math.max(halfWidth + 8, Math.min(window.innerWidth - halfWidth - 8, rect.left + rect.width / 2))
+    const below = isTouch || rect.top < 120
+    const y = below
+      ? Math.min(window.innerHeight - 64, rect.bottom + 14)
+      : Math.max(64, rect.top - 10)
 
     setSelectionMenu({
       quote: text,
@@ -386,8 +405,23 @@ export const PaperReaderModal: React.FC<PaperReaderModalProps> = ({
       sectionHeading: secHeading,
       x,
       y,
+      below,
     })
   }, [activeSectionInfo])
+
+  useEffect(() => {
+    if (!paper) return
+    let timer: number | undefined
+    const onSelectionChange = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(handleTextSelection, 250)
+    }
+    document.addEventListener('selectionchange', onSelectionChange)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('selectionchange', onSelectionChange)
+    }
+  }, [paper, handleTextSelection])
 
   if (!paper) return null
 
@@ -533,45 +567,52 @@ export const PaperReaderModal: React.FC<PaperReaderModalProps> = ({
       {/* Floating Text Selection Highlight & Spot Bookmark Popover */}
       <AnimatePresence>
         {selectionMenu && (
-          <motion.div
-            initial={{ opacity: 0, y: 6, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.96 }}
+          <div
+            key="selection-menu"
             style={{
               left: `${selectionMenu.x}px`,
               top: `${selectionMenu.y}px`,
-              transform: 'translate(-50%, -100%)',
+              transform: selectionMenu.below ? 'translate(-50%, 0)' : 'translate(-50%, -100%)',
             }}
+            className="fixed z-[70]"
+          >
+          <motion.div
+            initial={{ opacity: 0, y: selectionMenu.below ? -6 : 6, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.96 }}
             onMouseDown={(e) => e.preventDefault()}
-            className="fixed z-[70] flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#121012] text-[#F4EFE6] border border-[#C6A15B]/55 shadow-2xl"
+            role="toolbar"
+            aria-label="Highlight selected text"
+            className="flex items-center gap-2 sm:gap-1.5 px-3.5 sm:px-3 py-2 sm:py-1.5 rounded-full bg-[#121012] text-[#F4EFE6] border border-[#C6A15B]/55 shadow-2xl"
           >
             <button
               type="button"
-              onClick={() => createSelectionHighlight('gold')}
+              {...pressProps(() => createSelectionHighlight('gold'))}
               title="Highlight in Gold"
               aria-label="Highlight in Gold"
-              className="w-5 h-5 rounded-full bg-[#E5C88B] border border-white/30 hover:scale-110 transition-transform"
+              className="w-7 h-7 sm:w-5 sm:h-5 rounded-full bg-[#E5C88B] border border-white/30 hover:scale-110 transition-transform"
             />
             <button
               type="button"
-              onClick={() => createSelectionHighlight('crimson')}
+              {...pressProps(() => createSelectionHighlight('crimson'))}
               title="Highlight in Crimson"
               aria-label="Highlight in Crimson"
-              className="w-5 h-5 rounded-full bg-[#DF3655] border border-white/30 hover:scale-110 transition-transform"
+              className="w-7 h-7 sm:w-5 sm:h-5 rounded-full bg-[#DF3655] border border-white/30 hover:scale-110 transition-transform"
             />
             <button
               type="button"
-              onClick={() => createSelectionHighlight('verdigris')}
+              {...pressProps(() => createSelectionHighlight('verdigris'))}
               title="Highlight in Verdigris"
               aria-label="Highlight in Verdigris"
-              className="w-5 h-5 rounded-full bg-[#4CC3B3] border border-white/30 hover:scale-110 transition-transform"
+              className="w-7 h-7 sm:w-5 sm:h-5 rounded-full bg-[#4CC3B3] border border-white/30 hover:scale-110 transition-transform"
             />
 
             <div className="w-px h-4 bg-white/15 mx-0.5" />
 
             <button
               type="button"
-              onClick={() => {
+              aria-label="Bookmark this reading spot"
+              {...pressProps(() => {
                 clioAudio.playClick()
                 onSaveReadingSpot(paper.id, {
                   paperTitle: paper.title,
@@ -582,27 +623,29 @@ export const PaperReaderModal: React.FC<PaperReaderModalProps> = ({
                 })
                 window.getSelection()?.removeAllRanges()
                 setSelectionMenu(null)
-              }}
+              })}
               title="Bookmark this reading spot"
-              className="p-1 rounded-full hover:bg-white/10 text-[#E5C88B]"
+              className="p-1.5 sm:p-1 rounded-full hover:bg-white/10 text-[#E5C88B]"
             >
               <Pin className="w-3.5 h-3.5" />
             </button>
 
             <button
               type="button"
-              onClick={() => {
+              aria-label="Copy quote"
+              {...pressProps(() => {
                 navigator.clipboard?.writeText(selectionMenu.quote).catch(() => {})
                 clioAudio.playClick()
                 window.getSelection()?.removeAllRanges()
                 setSelectionMenu(null)
-              }}
+              })}
               title="Copy quote"
-              className="p-1 rounded-full hover:bg-white/10 text-[#F4EFE6]/80"
+              className="p-1.5 sm:p-1 rounded-full hover:bg-white/10 text-[#F4EFE6]/80"
             >
               <Copy className="w-3.5 h-3.5" />
             </button>
           </motion.div>
+          </div>
         )}
       </AnimatePresence>
 
@@ -682,7 +725,7 @@ export const PaperReaderModal: React.FC<PaperReaderModalProps> = ({
             </button>
 
             {showTypeMenu && (
-              <div className="absolute right-0 top-11 z-50 w-76 sm:w-80 rounded-2xl bg-[var(--clio-bg)] text-[var(--clio-fg)] border border-[var(--clio-border-strong)] p-4 shadow-2xl space-y-4">
+              <div className="fixed left-3 right-3 top-[60px] max-h-[calc(100vh-76px)] overflow-y-auto sm:overflow-visible sm:max-h-none sm:absolute sm:left-auto sm:right-0 sm:top-11 sm:w-80 z-50 rounded-2xl bg-[var(--clio-bg)] text-[var(--clio-fg)] border border-[var(--clio-border-strong)] p-4 shadow-2xl space-y-4">
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs text-[var(--clio-muted)]">
                     <span>Font Size</span>
