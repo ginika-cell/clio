@@ -241,7 +241,6 @@ export const PaperReaderModal: React.FC<PaperReaderModalProps> = ({
   const [showShelfMenu, setShowShelfMenu] = useState(false)
   const [showHighlightsDrawer, setShowHighlightsDrawer] = useState(false)
   const [showRefs, setShowRefs] = useState(false)
-  const [viewMode, setViewMode] = useState<'manuscript' | 'pdf'>('manuscript')
   const [scrollPct, setScrollPct] = useState(0)
   const [activeSectionInfo, setActiveSectionInfo] = useState<{ id: string; heading: string }>({
     id: 'sec-1',
@@ -310,7 +309,6 @@ export const PaperReaderModal: React.FC<PaperReaderModalProps> = ({
     if (!paper) {
       setManuscript(null)
       setRelatedPapers([])
-      setViewMode('manuscript')
       setScrollPct(0)
       setSelectionMenu(null)
       return
@@ -428,6 +426,13 @@ export const PaperReaderModal: React.FC<PaperReaderModalProps> = ({
   if (!paper) return null
 
   const paperHighlights = highlights.filter((h) => h.paperId === paper.id)
+  // PubMed Central's own PDF link is the most reliable; otherwise the publisher's open-access PDF
+  const pmcidForPdf = paper.pmcid || paper.oaPdfUrl?.match(/PMC\d+/)?.[0]
+  const pdfHref = pmcidForPdf
+    ? `https://pmc.ncbi.nlm.nih.gov/articles/${pmcidForPdf}/pdf/`
+    : paper.oaPdfUrl
+      ? safeHttpUrl(paper.oaPdfUrl)
+      : undefined
   const isSaved = shelves.some((s) => s.paperIds.includes(paper.id))
   const hasReadingSpot = Boolean(readingBookmark && readingBookmark.paperId === paper.id)
 
@@ -1024,21 +1029,21 @@ export const PaperReaderModal: React.FC<PaperReaderModalProps> = ({
             )}
           </div>
 
-          {/* Embedded PDF Toggle */}
-          {paper.oaPdfUrl && (
-            <button
-              type="button"
-              onClick={() => setViewMode((m) => (m === 'manuscript' ? 'pdf' : 'manuscript'))}
-              title="Toggle PDF view"
-              className={`hidden sm:inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs border ${
-                viewMode === 'pdf'
-                  ? 'bg-[#C6A15B]/20 border-[#C6A15B] font-medium'
-                  : `${surf.card} ${surf.border}`
-              }`}
+          {/* Original PDF: opens in a new tab (publishers forbid embedding their PDFs,
+              and phones can't show a PDF inside a page) */}
+          {pdfHref && (
+            <a
+              href={pdfHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => clioAudio.playClick()}
+              title="Open the original PDF in a new tab"
+              aria-label="Open the original PDF in a new tab"
+              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs border ${surf.card} ${surf.border} hover:border-[#C6A15B]/60`}
             >
               <FileText className="w-3.5 h-3.5" />
-              <span>{viewMode === 'pdf' ? 'Typeset' : 'PDF'}</span>
-            </button>
+              <span className="hidden sm:inline">PDF</span>
+            </a>
           )}
 
           {/* Read Stamp Icon */}
@@ -1096,11 +1101,7 @@ export const PaperReaderModal: React.FC<PaperReaderModalProps> = ({
       </header>
 
       {/* Main In-House Reading Body */}
-      {viewMode === 'pdf' && paper.oaPdfUrl ? (
-        <div className="flex-1 w-full bg-black/90">
-          <iframe src={safeHttpUrl(paper.oaPdfUrl)} title={paper.title} className="w-full h-full border-0" />
-        </div>
-      ) : (
+      {(
         <div className="flex-1 relative flex overflow-hidden">
           <div
             ref={scrollContainerRef}

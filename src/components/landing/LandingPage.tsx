@@ -21,6 +21,8 @@ import { clioAudio } from '../../utils/audio'
 
 interface LandingPageProps {
   plugins: JournalPlugin[]
+  /** Every archive Clio reads from (the carousel features only the core ones) */
+  archiveCount: number
   onTogglePlugin: (id: PluginId) => void
   papers: MedicalPaper[]
   readPaperIds: Set<string>
@@ -53,6 +55,7 @@ function folioSummary(p: MedicalPaper): string {
 
 export const LandingPage: React.FC<LandingPageProps> = ({
   plugins,
+  archiveCount,
   onTogglePlugin,
   papers,
   readPaperIds,
@@ -997,7 +1000,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="flex flex-col items-center text-center md:text-left md:flex-row md:items-end justify-between gap-4 mb-6 md:mb-8">
               <div>
                 <h2 className="font-editorial text-[2.25rem] sm:text-5xl font-light tracking-wide leading-[1.05] text-[#F4EFE6]">
-                  Six Open <span className="italic text-[#E5C88B]">Archives.</span>
+                  {archiveCount > 0 ? `${archiveCount} ` : ""}Open{" "}
+                  <span className="italic text-[#E5C88B]">Archives.</span>
                 </h2>
               </div>
 

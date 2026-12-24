@@ -82,6 +82,7 @@ export function App() {
         >
           <LandingPage
             plugins={store.corePlugins}
+            archiveCount={store.plugins.length}
             onTogglePlugin={store.togglePlugin}
             papers={store.allPapers}
             readPaperIds={store.readPaperIds}
