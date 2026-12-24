@@ -10,6 +10,7 @@ import {
   ReadingBookmark,
   TrendingSummary,
 } from '../types/paper'
+import { localData } from './localData'
 
 export interface FeedResponse {
   papers: MedicalPaper[]
@@ -42,9 +43,8 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     res = await fetch(path, { ...init, headers })
   } catch (networkErr) {
-    // Only a network failure falls back to the API directly (e.g. no Vite proxy in preview).
-    // A real HTTP error such as 404 is an answer, not a reason to retry elsewhere.
-    if (!path.startsWith('/api/')) throw networkErr
+    // In local development only: fall back to the API directly if the Vite proxy is missing
+    if (!import.meta.env.DEV || !path.startsWith('/api/')) throw networkErr
     res = await fetch(`http://127.0.0.1:8787${path}`, { ...init, headers })
   }
   if (!res.ok) {
@@ -54,9 +54,26 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T
 }
 
+let lastPlugins: JournalPlugin[] = []
+const withLocalPrefs = (plugins: JournalPlugin[]): JournalPlugin[] => {
+  lastPlugins = plugins
+  const disabled = new Set(localData.disabledPlugins())
+  return plugins.map((p) => (disabled.has(p.id) ? { ...p, enabled: false } : p))
+}
+
 export const clioApi = {
-  bootstrap(): Promise<BootstrapResponse> {
-    return apiRequest<BootstrapResponse>('/api/bootstrap')
+  async bootstrap(): Promise<BootstrapResponse> {
+    const data = await apiRequest<BootstrapResponse>('/api/bootstrap')
+    const mine = localData.snapshot()
+    return {
+      ...data,
+      plugins: withLocalPrefs(data.plugins),
+      shelves: mine.shelves,
+      ledgerData: mine.ledgerData,
+      queuedPaperIds: mine.queuedPaperIds,
+      highlights: mine.highlights,
+      readingBookmarks: mine.readingBookmarks,
+    }
   },
 
   fetchFeed(params: {
@@ -69,23 +86,41 @@ export const clioApi = {
     offset?: number
     limit?: number
   }): Promise<FeedResponse> {
-    const qs = new URLSearchParams()
-    if (params.tab) qs.set('tab', params.tab)
-    if (params.specialty) qs.set('specialty', params.specialty)
-    if (params.evidence) qs.set('evidence', params.evidence)
-    if (params.pluginId) qs.set('pluginId', params.pluginId)
-    if (params.journal) qs.set('journal', params.journal)
-    if (params.q) qs.set('q', params.q)
-    qs.set('offset', String(params.offset ?? 0))
-    qs.set('limit', String(params.limit ?? 15))
-    return apiRequest<FeedResponse>(`/api/feed?${qs.toString()}`)
+    const tab = params.tab || 'for-you'
+    const body: Record<string, unknown> = {
+      tab,
+      specialty: params.specialty || 'All',
+      evidence: params.evidence || 'All',
+      pluginId: params.pluginId || '',
+      journal: params.journal || '',
+      q: params.q || '',
+      offset: params.offset ?? 0,
+      limit: params.limit ?? 15,
+    }
+    // The visitor's own reading data shapes their feed, but is only sent with the request, never stored
+    const disabled = localData.disabledPlugins()
+    if (disabled.length) body.disabled = disabled
+    if (tab === 'unread') body.exclude = localData.readIds()
+    if (tab === 'queue') body.only = localData.queueIds()
+    if (tab === 'for-you') {
+      const affinity = localData.specialtyAffinity()
+      if (Object.keys(affinity).length) body.affinity = affinity
+    }
+    const personal = body.disabled || body.exclude || body.only || body.affinity
+    if (!personal) {
+      // Plain requests use GET so the host's CDN can cache them for everyone
+      const qs = new URLSearchParams()
+      for (const [k, v] of Object.entries(body)) if (v !== '' && v !== 'All') qs.set(k, String(v))
+      return apiRequest<FeedResponse>(`/api/feed?${qs.toString()}`)
+    }
+    return apiRequest<FeedResponse>('/api/feed', { method: 'POST', body: JSON.stringify(body) })
   },
 
   fetchPaperDetail(paperId: string): Promise<{ paper: MedicalPaper; related: MedicalPaper[] }> {
     return apiRequest(`/api/papers/${encodeURIComponent(paperId)}`)
   },
 
-  fetchPaperManuscript(
+  async fetchPaperManuscript(
     paperId: string,
   ): Promise<{
     paper: MedicalPaper
@@ -93,15 +128,21 @@ export const clioApi = {
     highlights?: PaperHighlight[]
     readingBookmark?: ReadingBookmark | null
   }> {
-    return apiRequest(`/api/papers/${encodeURIComponent(paperId)}/manuscript`)
+    const res = await apiRequest<{ paper: MedicalPaper; manuscript: FullManuscript }>(
+      `/api/papers/${encodeURIComponent(paperId)}/manuscript`,
+    )
+    return {
+      ...res,
+      highlights: localData.highlightsFor(paperId),
+      readingBookmark: localData.bookmarkFor(paperId),
+    }
   },
 
-  fetchHighlights(paperId?: string): Promise<{ highlights: PaperHighlight[] }> {
-    const qs = paperId ? `?paperId=${encodeURIComponent(paperId)}` : ''
-    return apiRequest(`/api/highlights${qs}`)
+  async fetchHighlights(paperId?: string): Promise<{ highlights: PaperHighlight[] }> {
+    return { highlights: localData.highlightsFor(paperId) }
   },
 
-  createHighlight(payload: {
+  async createHighlight(payload: {
     paperId: string
     paperTitle: string
     journal: string
@@ -114,23 +155,17 @@ export const clioApi = {
     highlights: PaperHighlight[]
     allHighlights: PaperHighlight[]
   }> {
-    return apiRequest('/api/highlights', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    })
+    return localData.createHighlight(payload)
   },
 
-  deleteHighlight(
+  async deleteHighlight(
     highlightId: string,
     paperId?: string,
   ): Promise<{ highlights: PaperHighlight[]; allHighlights: PaperHighlight[] }> {
-    const qs = paperId ? `?paperId=${encodeURIComponent(paperId)}` : ''
-    return apiRequest(`/api/highlights/${encodeURIComponent(highlightId)}${qs}`, {
-      method: 'DELETE',
-    })
+    return localData.deleteHighlight(highlightId, paperId)
   },
 
-  saveReadingBookmark(
+  async saveReadingBookmark(
     paperId: string,
     payload: {
       paperTitle: string
@@ -140,20 +175,14 @@ export const clioApi = {
       scrollPct: number
     },
   ): Promise<{ readingBookmarks: ReadingBookmark[] }> {
-    return apiRequest(`/api/papers/${encodeURIComponent(paperId)}/bookmark`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    })
+    return localData.saveBookmark(paperId, payload)
   },
 
-  deleteReadingBookmark(paperId: string): Promise<{ readingBookmarks: ReadingBookmark[] }> {
-    return apiRequest(`/api/papers/${encodeURIComponent(paperId)}/bookmark`, {
-      method: 'DELETE',
-    })
+  async deleteReadingBookmark(paperId: string): Promise<{ readingBookmarks: ReadingBookmark[] }> {
+    return localData.deleteBookmark(paperId)
   },
 
-
-  syncJournals(opts?: {
+  async syncJournals(opts?: {
     pluginIds?: string[]
     topic?: string
     force?: boolean
@@ -164,83 +193,69 @@ export const clioApi = {
     plugins: JournalPlugin[]
     trending: TrendingSummary
   }> {
-    return apiRequest('/api/sync', {
+    const res = await apiRequest<{
+      syncedCount: number
+      newCount: number
+      lastSyncedAt: string
+      plugins: JournalPlugin[]
+      trending: TrendingSummary
+    }>('/api/sync', {
       method: 'POST',
       body: JSON.stringify(opts || {}),
     })
+    return { ...res, plugins: withLocalPrefs(res.plugins) }
   },
 
-  togglePlugin(pluginId: string, enabled?: boolean): Promise<{ plugins: JournalPlugin[] }> {
-    return apiRequest(`/api/plugins/${encodeURIComponent(pluginId)}`, {
-      method: 'PATCH',
-      body: JSON.stringify(typeof enabled === 'boolean' ? { enabled } : {}),
-    })
+  async togglePlugin(pluginId: string, enabled?: boolean): Promise<{ plugins: JournalPlugin[] }> {
+    localData.togglePlugin(pluginId, enabled)
+    return { plugins: withLocalPrefs(lastPlugins) }
   },
 
-  addCustomPlugin(payload: {
+  async addCustomPlugin(payload: {
     name: string
     issn?: string
     query?: string
     category?: string
     description?: string
   }): Promise<{ plugins: JournalPlugin[]; addedId: string }> {
-    return apiRequest('/api/plugins/custom', {
+    const res = await apiRequest<{ plugins: JournalPlugin[]; addedId: string }>('/api/plugins/custom', {
       method: 'POST',
       body: JSON.stringify(payload),
     })
+    return { ...res, plugins: withLocalPrefs(res.plugins) }
   },
 
-  deleteCustomPlugin(pluginId: string): Promise<{ plugins: JournalPlugin[] }> {
-    return apiRequest(`/api/plugins/${encodeURIComponent(pluginId)}`, {
+  async deleteCustomPlugin(pluginId: string): Promise<{ plugins: JournalPlugin[] }> {
+    const res = await apiRequest<{ plugins: JournalPlugin[] }>(`/api/plugins/${encodeURIComponent(pluginId)}`, {
       method: 'DELETE',
     })
+    return { plugins: withLocalPrefs(res.plugins) }
   },
 
-  toggleRead(paper: MedicalPaper): Promise<{ read: boolean; ledgerData: LedgerStats }> {
-    return apiRequest(`/api/papers/${encodeURIComponent(paper.id)}/read`, {
-      method: 'POST',
-      body: JSON.stringify({
-        journal: paper.journal,
-        specialty: paper.specialty,
-        readMinutes: paper.readMinutes,
-        title: paper.title,
-      }),
-    })
+  async toggleRead(paper: MedicalPaper): Promise<{ read: boolean; ledgerData: LedgerStats }> {
+    return localData.toggleRead(paper)
   },
 
-  toggleQueue(paperId: string): Promise<{ queued: boolean; queuedPaperIds: string[] }> {
-    return apiRequest(`/api/papers/${encodeURIComponent(paperId)}/queue`, {
-      method: 'POST',
-    })
+  async toggleQueue(paperId: string): Promise<{ queued: boolean; queuedPaperIds: string[] }> {
+    return localData.toggleQueue(paperId)
   },
 
-  createShelf(name: string): Promise<{ shelves: LibraryShelf[]; createdId: string }> {
-    return apiRequest('/api/shelves', {
-      method: 'POST',
-      body: JSON.stringify({ name }),
-    })
+  async createShelf(name: string): Promise<{ shelves: LibraryShelf[]; createdId: string }> {
+    return localData.createShelf(name)
   },
 
-  deleteShelf(shelfId: string): Promise<{ shelves: LibraryShelf[] }> {
-    return apiRequest(`/api/shelves/${encodeURIComponent(shelfId)}`, {
-      method: 'DELETE',
-    })
+  async deleteShelf(shelfId: string): Promise<{ shelves: LibraryShelf[] }> {
+    return localData.deleteShelf(shelfId)
   },
 
-  toggleShelfPaper(
+  async toggleShelfPaper(
     shelfId: string,
     paperId: string,
   ): Promise<{ shelves: LibraryShelf[]; saved: boolean }> {
-    return apiRequest(`/api/shelves/${encodeURIComponent(shelfId)}/toggle`, {
-      method: 'POST',
-      body: JSON.stringify({ paperId }),
-    })
+    return localData.toggleShelfPaper(shelfId, paperId)
   },
 
-  updateDailyGoal(dailyGoal: number): Promise<LedgerStats> {
-    return apiRequest('/api/ledger/goal', {
-      method: 'PATCH',
-      body: JSON.stringify({ dailyGoal }),
-    })
+  async updateDailyGoal(dailyGoal: number): Promise<LedgerStats> {
+    return localData.setDailyGoal(dailyGoal)
   },
 }

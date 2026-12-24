@@ -769,37 +769,3 @@ export const SEED_PAPERS = [
     ],
   },
 ]
-
-export const SEED_SHELVES = [
-  { id: 'saved', name: 'Saved Scrolls', roman: 'I', paperIds: ['clio-curated-1', 'clio-curated-3'] },
-  { id: 'cardiology', name: 'Cardiology Guidelines', roman: 'II', paperIds: ['clio-curated-1', 'clio-curated-4'] },
-  { id: 'neurology', name: 'Neurology & Stroke', roman: 'III', paperIds: ['clio-curated-2'] },
-  { id: 'oncology', name: 'Precision Oncology', roman: 'IV', paperIds: ['clio-curated-3'] },
-]
-
-export const SEED_LEDGER = [
-  {
-    paperId: 'clio-curated-1',
-    journal: 'The New England Journal of Medicine (OA)',
-    specialty: 'Cardiology',
-    hoursAgo: 3,
-    readMinutes: 4,
-    title: 'Semaglutide and Cardiovascular Outcomes in Obesity without Diabetes',
-  },
-  {
-    paperId: 'clio-curated-2',
-    journal: 'PLOS Medicine',
-    specialty: 'Neurology',
-    hoursAgo: 18,
-    readMinutes: 3,
-    title: 'Early Blood Pressure Lowering After Endovascular Thrombectomy in Acute Ischemic Stroke',
-  },
-  {
-    paperId: 'clio-curated-6',
-    journal: 'BMJ Open',
-    specialty: 'Infectious Disease',
-    hoursAgo: 36,
-    readMinutes: 3,
-    title: 'Short-Course 5-Day vs 10-Day Beta-Lactam Therapy in Community-Acquired Pneumonia',
-  },
-]

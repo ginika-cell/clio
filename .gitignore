@@ -5,6 +5,7 @@ dist/
 
 # local database: your reading history, shelves and caches (rebuilt from seed data on first run)
 server/data/
+server/snapshot/
 
 # secrets and local settings
 .env

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CURATED_PAPERS, DEFAULT_PLUGINS } from '../data/curatedPapers'
 import { clioApi } from '../services/clioApi'
+import { localData } from '../services/localData'
 import {
   FeedTab,
   HighlightColor,
@@ -14,40 +15,6 @@ import {
   ReadingBookmark,
   TrendingSummary,
 } from '../types/paper'
-
-const FALLBACK_SHELVES: LibraryShelf[] = [
-  { id: 'saved', name: 'Saved Scrolls', roman: 'I', paperIds: ['clio-curated-1', 'clio-curated-3'] },
-  { id: 'cardiology', name: 'Cardiology Guidelines', roman: 'II', paperIds: ['clio-curated-1', 'clio-curated-4'] },
-  { id: 'neurology', name: 'Neurology & Stroke', roman: 'III', paperIds: ['clio-curated-2'] },
-  { id: 'oncology', name: 'Precision Oncology', roman: 'IV', paperIds: ['clio-curated-3'] },
-]
-
-const FALLBACK_LEDGER: ReadEntry[] = [
-  {
-    paperId: 'clio-curated-1',
-    journal: 'The New England Journal of Medicine (OA)',
-    specialty: 'Cardiology',
-    readAt: new Date(Date.now() - 3600 * 1000 * 3).toISOString(),
-    readMinutes: 4,
-    title: 'Semaglutide and Cardiovascular Outcomes in Obesity without Diabetes',
-  },
-  {
-    paperId: 'clio-curated-2',
-    journal: 'PLOS Medicine',
-    specialty: 'Neurology',
-    readAt: new Date(Date.now() - 3600 * 1000 * 18).toISOString(),
-    readMinutes: 3,
-    title: 'Early Blood Pressure Lowering After Endovascular Thrombectomy in Acute Ischemic Stroke',
-  },
-  {
-    paperId: 'clio-curated-6',
-    journal: 'BMJ Open',
-    specialty: 'Infectious Disease',
-    readAt: new Date(Date.now() - 3600 * 1000 * 36).toISOString(),
-    readMinutes: 3,
-    title: 'Short-Course 5-Day vs 10-Day Beta-Lactam Therapy in Community-Acquired Pneumonia',
-  },
-]
 
 function formatTimeLabel(iso: string | null): string | null {
   if (!iso) return null
@@ -113,18 +80,13 @@ export function useClioStore() {
   const [plugins, setPlugins] = useState<JournalPlugin[]>(() =>
     DEFAULT_PLUGINS.map((p) => ({ ...p, isCore: true })),
   )
-  const [shelves, setShelves] = useState<LibraryShelf[]>(FALLBACK_SHELVES)
-  const [ledgerStats, setLedgerStats] = useState<LedgerStats>({
-    entries: FALLBACK_LEDGER,
-    dailyGoal: 5,
-    todayCount: 2,
-    streakDays: 2,
-    totalMinutes: 10,
-    activity14d: [],
-  })
-  const [queuedIdsList, setQueuedIdsList] = useState<string[]>([])
-  const [allHighlights, setAllHighlights] = useState<PaperHighlight[]>([])
-  const [readingBookmarks, setReadingBookmarks] = useState<ReadingBookmark[]>([])
+  // The visitor's own data, saved in this browser only
+  const [initialLocal] = useState(() => localData.snapshot())
+  const [shelves, setShelves] = useState<LibraryShelf[]>(initialLocal.shelves)
+  const [ledgerStats, setLedgerStats] = useState<LedgerStats>(initialLocal.ledgerData)
+  const [queuedIdsList, setQueuedIdsList] = useState<string[]>(initialLocal.queuedPaperIds)
+  const [allHighlights, setAllHighlights] = useState<PaperHighlight[]>(initialLocal.highlights)
+  const [readingBookmarks, setReadingBookmarks] = useState<ReadingBookmark[]>(initialLocal.readingBookmarks)
   const [trending, setTrending] = useState<TrendingSummary>({
     totalPapers: CURATED_PAPERS.length,
     specialties: [],

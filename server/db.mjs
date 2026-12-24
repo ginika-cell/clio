@@ -4,18 +4,23 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
-import { SEED_LEDGER, SEED_PAPERS, SEED_PLUGINS, SEED_SHELVES } from './seedData.mjs'
+import { SEED_PAPERS, SEED_PLUGINS } from './seedData.mjs'
 import { normalizeDoi } from './extractors.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const DATA_DIR = path.join(__dirname, 'data')
-const DB_PATH = path.join(DATA_DIR, 'clio.sqlite')
+// CLIO_READONLY=1 is the hosted mode: the database is a snapshot built at deploy time and
+// the public site can only read it. Nothing a visitor does can change it.
+export const READONLY = process.env.CLIO_READONLY === '1'
+const DATA_DIR = process.env.CLIO_DATA_DIR ? path.resolve(process.env.CLIO_DATA_DIR) : path.join(__dirname, 'data')
+export const DB_PATH = process.env.CLIO_DB_PATH
+  ? path.resolve(process.env.CLIO_DB_PATH)
+  : path.join(DATA_DIR, 'clio.sqlite')
 
-fs.mkdirSync(DATA_DIR, { recursive: true })
+if (!READONLY) fs.mkdirSync(DATA_DIR, { recursive: true })
 
-export const db = new DatabaseSync(DB_PATH)
+export const db = new DatabaseSync(DB_PATH, READONLY ? { readOnly: true } : {})
 
-db.exec(`
+if (!READONLY) db.exec(`
   PRAGMA journal_mode = WAL;
   PRAGMA synchronous = NORMAL;
   PRAGMA foreign_keys = ON;
@@ -378,7 +383,6 @@ export function hydratePaperRow(row) {
 
 export function seedDatabaseIfNeeded() {
   // Upsert core & catalog plugins without clobbering user enabled states
-  const existingPluginCount = db.prepare(`SELECT COUNT(*) AS c FROM plugins`).get().c
   const insertPluginStmt = db.prepare(`
     INSERT OR IGNORE INTO plugins (
       id, name, short_code, roman_numeral, source_type, endpoint_label,
@@ -415,28 +419,6 @@ export function seedDatabaseIfNeeded() {
     for (const sp of SEED_PAPERS) {
       upsertPaper(sp)
     }
-  }
-
-  const shelfCount = db.prepare(`SELECT COUNT(*) AS c FROM shelves`).get().c
-  if (shelfCount === 0) {
-    const insShelf = db.prepare(`INSERT INTO shelves (id, name, roman, sort_order) VALUES (?, ?, ?, ?)`)
-    const insItem = db.prepare(`INSERT OR IGNORE INTO shelf_items (shelf_id, paper_id) VALUES (?, ?)`)
-    SEED_SHELVES.forEach((s, idx) => {
-      insShelf.run(s.id, s.name, s.roman, idx)
-      s.paperIds.forEach((pid) => insItem.run(s.id, pid))
-    })
-  }
-
-  if (existingPluginCount === 0) {
-    const insLedger = db.prepare(
-      `INSERT OR IGNORE INTO ledger (paper_id, journal, specialty, read_at, read_minutes, title)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-    )
-    for (const entry of SEED_LEDGER) {
-      const readAt = new Date(Date.now() - entry.hoursAgo * 3600 * 1000).toISOString()
-      insLedger.run(entry.paperId, entry.journal, entry.specialty, readAt, entry.readMinutes, entry.title)
-    }
-    db.prepare(`INSERT OR IGNORE INTO settings (key, value) VALUES ('daily_goal', '5')`).run()
   }
 }
 
@@ -479,95 +461,6 @@ export function getPlugins() {
     }))
 }
 
-export function getShelves() {
-  const shelves = db.prepare(`SELECT * FROM shelves ORDER BY sort_order ASC, created_at ASC`).all()
-  const items = db.prepare(`SELECT shelf_id, paper_id FROM shelf_items ORDER BY saved_at DESC`).all()
-  const byShelf = new Map()
-  for (const it of items) {
-    if (!byShelf.has(it.shelf_id)) byShelf.set(it.shelf_id, [])
-    byShelf.get(it.shelf_id).push(it.paper_id)
-  }
-  return shelves.map((s) => ({
-    id: s.id,
-    name: s.name,
-    roman: s.roman,
-    paperIds: byShelf.get(s.id) || [],
-  }))
-}
-
-export function getQueuedPaperIds() {
-  return db
-    .prepare(`SELECT paper_id FROM paper_queue ORDER BY queued_at DESC`)
-    .all()
-    .map((r) => r.paper_id)
-}
-
-export function getDailyGoal() {
-  const row = db.prepare(`SELECT value FROM settings WHERE key = 'daily_goal'`).get()
-  return row ? Math.max(1, parseInt(row.value, 10) || 5) : 5
-}
-
-export function getLedgerData() {
-  const entries = db
-    .prepare(`SELECT * FROM ledger ORDER BY read_at DESC`)
-    .all()
-    .map((r) => ({
-      paperId: r.paper_id,
-      journal: r.journal,
-      specialty: r.specialty,
-      readAt: r.read_at,
-      readMinutes: r.read_minutes,
-      title: r.title,
-    }))
-
-  const dailyGoal = getDailyGoal()
-  const todayKey = new Date().toISOString().slice(0, 10)
-  const byDay = new Map()
-  for (const e of entries) {
-    const day = (e.readAt || '').slice(0, 10)
-    if (day) byDay.set(day, (byDay.get(day) || 0) + 1)
-  }
-
-  const todayCount = byDay.get(todayKey) || 0
-
-  // Compute reading streak (consecutive days up to today or yesterday)
-  let streakDays = 0
-  const cursor = new Date()
-  if (!byDay.has(todayKey)) {
-    cursor.setUTCDate(cursor.getUTCDate() - 1)
-  }
-  for (let i = 0; i < 365; i++) {
-    const key = cursor.toISOString().slice(0, 10)
-    if (byDay.has(key)) {
-      streakDays++
-      cursor.setUTCDate(cursor.getUTCDate() - 1)
-    } else {
-      break
-    }
-  }
-
-  // Last 14 days activity series
-  const activity14d = []
-  for (let i = 13; i >= 0; i--) {
-    const d = new Date(Date.now() - i * 86400 * 1000)
-    const key = d.toISOString().slice(0, 10)
-    activity14d.push({
-      date: key,
-      label: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-      count: byDay.get(key) || 0,
-    })
-  }
-
-  return {
-    entries,
-    dailyGoal,
-    todayCount,
-    streakDays: Math.max(streakDays, entries.length > 0 ? 1 : 0),
-    totalMinutes: entries.reduce((sum, e) => sum + (e.readMinutes || 0), 0),
-    activity14d,
-  }
-}
-
 function buildFtsMatchQuery(rawQuery) {
   const tokens = (rawQuery || '')
     .trim()
@@ -597,11 +490,22 @@ export function queryFeed({
   q = '',
   offset = 0,
   limit = 15,
+  disabledIds = [],
+  excludeIds = [],
+  onlyIds = null,
+  affinity = null,
 } = {}) {
+  const disabled = new Set(disabledIds)
   const enabledIds = db
     .prepare(`SELECT id FROM plugins WHERE enabled = 1`)
     .all()
     .map((r) => r.id)
+    .filter((id) => !disabled.has(id))
+
+  // "Read" / "Up next" views list the visitor's own papers; an empty list means nothing to show
+  if (Array.isArray(onlyIds) && onlyIds.length === 0) {
+    return { papers: [], total: 0, hasMore: false, nextOffset: 0 }
+  }
 
   if (enabledIds.length === 0 && !pluginId && !journal && tab !== 'queue' && tab !== 'saved') {
     return { papers: [], total: 0, hasMore: false, nextOffset: 0 }
@@ -642,13 +546,15 @@ export function queryFeed({
     }
   }
 
-  if (tab === 'unread') {
-    where.push(`p.id NOT IN (SELECT paper_id FROM ledger)`)
-  } else if (tab === 'read') {
-    where.push(`p.id IN (SELECT paper_id FROM ledger)`)
-  } else if (tab === 'queue') {
-    where.push(`p.id IN (SELECT paper_id FROM paper_queue)`)
-  } else if (tab === 'high-impact') {
+  if (Array.isArray(onlyIds)) {
+    where.push(`p.id IN (${onlyIds.map(() => '?').join(',')})`)
+    params.push(...onlyIds)
+  }
+  if (excludeIds.length > 0) {
+    where.push(`p.id NOT IN (${excludeIds.map(() => '?').join(',')})`)
+    params.push(...excludeIds)
+  }
+  if (tab === 'high-impact') {
     where.push(
       `(p.evidence_level IN ('Double-Blind RCT', 'Phase III Trial', 'Meta-Analysis', 'Systematic Review') OR p.citations >= 15)`,
     )
@@ -680,9 +586,8 @@ export function queryFeed({
   // Personalized Twitter-style "For You" ranking + source interleaving so no single journal floods the timeline
   if (tab === 'for-you' && !ftsQuery) {
     const specAffinity = new Map()
-    const ledgerSpecs = db.prepare(`SELECT specialty, COUNT(*) AS cnt FROM ledger GROUP BY specialty`).all()
-    for (const r of ledgerSpecs) {
-      specAffinity.set(r.specialty, Math.min(12, Number(r.cnt) * 3))
+    for (const [spec, count] of Object.entries(affinity || {})) {
+      specAffinity.set(spec, Math.min(12, (Number(count) || 0) * 3))
     }
 
     const nowMs = Date.now()
@@ -799,119 +704,4 @@ export function getTrendingSummary() {
     specialties,
     topJournals,
   }
-}
-
-export function getHighlights(paperId = '') {
-  if (paperId) {
-    return db
-      .prepare(`SELECT * FROM highlights WHERE paper_id = ? ORDER BY created_at ASC`)
-      .all(paperId)
-      .map((r) => ({
-        id: r.id,
-        paperId: r.paper_id,
-        paperTitle: r.paper_title,
-        journal: r.journal,
-        sectionId: r.section_id,
-        sectionHeading: r.section_heading,
-        quote: r.quote,
-        color: r.color,
-        createdAt: r.created_at,
-      }))
-  }
-  return db
-    .prepare(`SELECT * FROM highlights ORDER BY created_at DESC LIMIT 200`)
-    .all()
-    .map((r) => ({
-      id: r.id,
-      paperId: r.paper_id,
-      paperTitle: r.paper_title,
-      journal: r.journal,
-      sectionId: r.section_id,
-      sectionHeading: r.section_heading,
-      quote: r.quote,
-      color: r.color,
-      createdAt: r.created_at,
-    }))
-}
-
-export function createHighlight({
-  paperId,
-  paperTitle,
-  journal,
-  sectionId,
-  sectionHeading,
-  quote,
-  color = 'gold',
-}) {
-  const cleanQuote = String(quote || '').trim().slice(0, 1200)
-  if (!paperId || cleanQuote.length < 4) return null
-
-  const existing = db
-    .prepare(`SELECT id FROM highlights WHERE paper_id = ? AND quote = ? LIMIT 1`)
-    .get(paperId, cleanQuote)
-  if (existing) {
-    db.prepare(`UPDATE highlights SET color = ? WHERE id = ?`).run(color, existing.id)
-    return existing.id
-  }
-
-  const id = `hl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
-  db.prepare(
-    `INSERT INTO highlights (id, paper_id, paper_title, journal, section_id, section_heading, quote, color)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(
-    id,
-    paperId,
-    paperTitle || 'Medical Article',
-    journal || 'Open Access Journal',
-    sectionId || 'sec-1',
-    sectionHeading || 'Article',
-    cleanQuote,
-    color,
-  )
-  return id
-}
-
-export function deleteHighlight(id) {
-  db.prepare(`DELETE FROM highlights WHERE id = ?`).run(id)
-}
-
-export function getReadingBookmarks() {
-  return db
-    .prepare(`SELECT * FROM reading_bookmarks ORDER BY updated_at DESC`)
-    .all()
-    .map((r) => ({
-      paperId: r.paper_id,
-      paperTitle: r.paper_title,
-      journal: r.journal,
-      sectionId: r.section_id,
-      sectionHeading: r.section_heading,
-      scrollPct: r.scroll_pct,
-      updatedAt: r.updated_at,
-    }))
-}
-
-export function upsertReadingBookmark({
-  paperId,
-  paperTitle,
-  journal,
-  sectionId,
-  sectionHeading,
-  scrollPct = 0,
-}) {
-  db.prepare(
-    `INSERT OR REPLACE INTO reading_bookmarks (
-      paper_id, paper_title, journal, section_id, section_heading, scroll_pct, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, datetime('now'))`,
-  ).run(
-    paperId,
-    paperTitle || 'Medical Article',
-    journal || 'Open Access Journal',
-    sectionId || 'sec-1',
-    sectionHeading || 'Article',
-    Math.max(0, Math.min(100, Math.round(Number(scrollPct) || 0))),
-  )
-}
-
-export function deleteReadingBookmark(paperId) {
-  db.prepare(`DELETE FROM reading_bookmarks WHERE paper_id = ?`).run(paperId)
 }

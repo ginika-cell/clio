@@ -6,40 +6,36 @@ import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import os from 'node:os'
 import {
-  createHighlight,
+  READONLY,
   db,
-  deleteHighlight,
-  deleteReadingBookmark,
-  getDailyGoal,
-  getHighlights,
-  getLedgerData,
   getPlugins,
-  getQueuedPaperIds,
-  getReadingBookmarks,
-  getShelves,
   getTrendingSummary,
   hydratePaperRow,
   queryFeed,
   seedDatabaseIfNeeded,
   upsertPaper,
-  upsertReadingBookmark,
 } from './db.mjs'
 import { enrichWithSemanticScholar, fetchPluginPapers } from './connectors.mjs'
 import { extractPmcCdnFigures, fetchPaperManuscript } from './manuscripts.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const FIGURE_CACHE_DIR = path.join(__dirname, 'data', 'figure_cache')
+// Hosted functions have a read-only disk except the temp folder
+const FIGURE_CACHE_DIR = READONLY
+  ? path.join(os.tmpdir(), 'clio-figure-cache')
+  : path.join(__dirname, 'data', 'figure_cache')
 fs.mkdirSync(FIGURE_CACHE_DIR, { recursive: true })
 
 const PORT = Number(process.env.CLIO_API_PORT || 8787)
 const HOST = '127.0.0.1'
 
-seedDatabaseIfNeeded()
-
-// Clean out synthetic stub rows & old abstract-only cached manuscripts so full articles lead the feed
-db.exec(`DELETE FROM papers WHERE is_curated = 1`)
-db.exec(`DELETE FROM manuscripts WHERE is_full_text = 0`)
+if (!READONLY) {
+  seedDatabaseIfNeeded()
+  // Clean out synthetic stub rows & old abstract-only cached manuscripts so full articles lead the feed
+  db.exec(`DELETE FROM papers WHERE is_curated = 1`)
+  db.exec(`DELETE FROM manuscripts WHERE is_full_text = 0`)
+}
 
 let activeSyncPromise = null
 let lastGlobalSyncAt = null
@@ -80,7 +76,7 @@ async function enrichPmcFiguresInBackground(limit = 30) {
 
 // newest: read each source's latest papers (first page, newest first) without moving its
 // archive cursor, so the daily top-up never skips the backfill of older papers.
-async function runSync({ pluginIds = null, topic = '', force = false, newest = false } = {}) {
+export async function runSync({ pluginIds = null, topic = '', force = false, newest = false } = {}) {
   if (activeSyncPromise && !topic) {
     return activeSyncPromise
   }
@@ -166,7 +162,7 @@ async function runSync({ pluginIds = null, topic = '', force = false, newest = f
 
     lastGlobalSyncAt = new Date().toISOString()
     enrichPmcFiguresInBackground(36).catch(() => {})
-    if (newInserted > 0) warmManuscriptCache().catch(() => {})
+    if (newInserted > 0 && !process.env.CLIO_NO_AUTO_WARM) warmManuscriptCache().catch(() => {})
     return {
       syncedCount: fetchedTotal,
       newCount: newInserted,
@@ -204,8 +200,14 @@ const ALLOWED_ORIGINS = new Set(
 const ALLOWED_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 
 let currentOrigin = null
+let currentHost = ''
+function isAllowedOrigin(origin) {
+  if (ALLOWED_ORIGINS.has(origin)) return true
+  // On the hosted site, the site's own address is always allowed
+  return READONLY && Boolean(currentHost) && origin === `https://${currentHost}`
+}
 function corsHeaders() {
-  return currentOrigin && ALLOWED_ORIGINS.has(currentOrigin)
+  return currentOrigin && isAllowedOrigin(currentOrigin)
     ? {
         'Access-Control-Allow-Origin': currentOrigin,
         'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
@@ -221,12 +223,16 @@ const SECURITY_HEADERS = {
   'X-Frame-Options': 'DENY',
 }
 
-function sendJson(res, statusCode, payload) {
+function sendJson(res, statusCode, payload, cacheSeconds = 0) {
   const body = JSON.stringify(payload)
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
     ...SECURITY_HEADERS,
     ...corsHeaders(),
+    // Public, non-personal answers can be cached by the host's CDN
+    ...(cacheSeconds > 0 && statusCode === 200
+      ? { 'Cache-Control': `public, s-maxage=${cacheSeconds}, stale-while-revalidate=${cacheSeconds * 6}` }
+      : { 'Cache-Control': 'no-store' }),
   })
   res.end(body)
 }
@@ -276,18 +282,20 @@ function toRoman(num) {
   return out
 }
 
-const server = http.createServer(async (req, res) => {
+export async function handleRequest(req, res) {
   const origin = req.headers.origin ? String(req.headers.origin).replace(/\/$/, '') : null
   currentOrigin = origin
-  const hostName = String(req.headers.host || '').replace(/:\d+$/, '').toLowerCase()
+  currentHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').toLowerCase()
+  const hostName = currentHost.replace(/:\d+$/, '')
 
-  if (!ALLOWED_HOSTS.has(hostName)) {
+  // Locally, only localhost may be used (blocks DNS rebinding). The hosted site is read-only.
+  if (!READONLY && !ALLOWED_HOSTS.has(hostName)) {
     res.writeHead(421, SECURITY_HEADERS)
     return res.end('Misdirected request')
   }
   // Browsers send Origin on cross-site requests: refuse any site that isn't Clio itself.
   // (Requests with no Origin come from Clio's own proxy, same-origin GETs or local tools.)
-  if (origin && !ALLOWED_ORIGINS.has(origin)) {
+  if (origin && !isAllowedOrigin(origin)) {
     res.writeHead(403, { 'Content-Type': 'text/plain', ...SECURITY_HEADERS })
     return res.end('Origin not allowed')
   }
@@ -428,32 +436,42 @@ const server = http.createServer(async (req, res) => {
 
       return sendJson(res, 200, {
         plugins: getPlugins(),
-        shelves: getShelves(),
-        ledgerData: getLedgerData(),
-        queuedPaperIds: getQueuedPaperIds(),
-        highlights: getHighlights(),
-        readingBookmarks: getReadingBookmarks(),
         trending: getTrendingSummary(),
         feed,
         initialPapers: allPapersSample,
         isSyncing: Boolean(activeSyncPromise),
-        lastSyncedAt: lastGlobalSyncAt,
-      })
+        lastSyncedAt: lastGlobalSyncAt || snapshotBuiltAt(),
+      }, 600)
     }
 
     // 3) Paginated & Ranked Twitter-Style Feed
-    if (req.method === 'GET' && pathname === '/api/feed') {
+    if ((req.method === 'GET' || req.method === 'POST') && pathname === '/api/feed') {
+      const isPost = req.method === 'POST'
+      const body = isPost ? await readJsonBody(req) : {}
+      const param = (k) => cleanText(isPost ? body[k] : url.searchParams.get(k), 300)
+      const idList = (v) =>
+        Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.length < 200).slice(0, 5000) : []
+      const affinity = {}
+      if (isPost && body.affinity && typeof body.affinity === 'object') {
+        for (const [k, v] of Object.entries(body.affinity).slice(0, 40)) {
+          if (typeof k === 'string' && k.length < 60) affinity[k] = Math.max(0, Math.min(1000, Number(v) || 0))
+        }
+      }
       const result = queryFeed({
-        tab: url.searchParams.get('tab') || 'for-you',
-        specialty: url.searchParams.get('specialty') || 'All',
-        evidence: url.searchParams.get('evidence') || 'All',
-        pluginId: url.searchParams.get('pluginId') || '',
-        journal: url.searchParams.get('journal') || '',
-        q: url.searchParams.get('q') || '',
-        offset: Number(url.searchParams.get('offset') || 0),
-        limit: Number(url.searchParams.get('limit') || 15),
+        tab: param('tab') || 'for-you',
+        specialty: param('specialty') || 'All',
+        evidence: param('evidence') || 'All',
+        pluginId: param('pluginId'),
+        journal: param('journal'),
+        q: param('q'),
+        offset: Number(isPost ? body.offset : url.searchParams.get('offset')) || 0,
+        limit: Number(isPost ? body.limit : url.searchParams.get('limit')) || 15,
+        disabledIds: idList(body.disabled),
+        excludeIds: idList(body.exclude),
+        onlyIds: isPost && Array.isArray(body.only) ? idList(body.only) : null,
+        affinity,
       })
-      return sendJson(res, 200, result)
+      return sendJson(res, 200, result, isPost ? 0 : 600)
     }
 
     // 4) Single Paper Detail + Related Trials
@@ -472,7 +490,7 @@ const server = http.createServer(async (req, res) => {
         )
         .all(paper.specialty, paper.id)
         .map(hydratePaperRow)
-      return sendJson(res, 200, { paper, related })
+      return sendJson(res, 200, { paper, related }, 3600)
     }
 
     // 4b) In-House Full Manuscript Endpoint (JATS XML / PLOS Full-Text + SQLite Cache)
@@ -487,9 +505,6 @@ const server = http.createServer(async (req, res) => {
       if (cached && cached.is_full_text) {
         return sendJson(res, 200, {
           paper,
-          highlights: getHighlights(paperId),
-          readingBookmark:
-            getReadingBookmarks().find((b) => b.paperId === paperId) || null,
           manuscript: {
             source: cached.source,
             isFullText: Boolean(cached.is_full_text),
@@ -497,16 +512,13 @@ const server = http.createServer(async (req, res) => {
             figures: JSON.parse(cached.figures_json || '[]'),
             references: JSON.parse(cached.references_json || '[]'),
           },
-        })
+        }, 86400)
       }
 
       const manuscript = await fetchAndCacheManuscript(paper)
       const updatedRow = db.prepare(`SELECT * FROM papers WHERE id = ?`).get(paperId)
       return sendJson(res, 200, {
         paper: hydratePaperRow(updatedRow),
-        highlights: getHighlights(paperId),
-        readingBookmark:
-          getReadingBookmarks().find((b) => b.paperId === paperId) || null,
         manuscript: {
           source: manuscript.source,
           isFullText: Boolean(manuscript.isFullText),
@@ -517,52 +529,15 @@ const server = http.createServer(async (req, res) => {
       })
     }
 
-    // 5) Toggle Read Stamp in Reading Ledger
-    const readMatch = pathname.match(/^\/api\/papers\/([^/]+)\/read$/)
-    if (req.method === 'POST' && readMatch) {
-      const paperId = decodeURIComponent(readMatch[1])
-      const body = await readJsonBody(req)
-      const existing = db.prepare(`SELECT paper_id FROM ledger WHERE paper_id = ?`).get(paperId)
-
-      if (existing) {
-        db.prepare(`DELETE FROM ledger WHERE paper_id = ?`).run(paperId)
-      } else {
-        const row = db.prepare(`SELECT * FROM papers WHERE id = ?`).get(paperId)
-        const journal = row?.journal || body.journal || 'Open Access Journal'
-        const specialty = row?.specialty || body.specialty || 'Internal Medicine'
-        const readMinutes = row?.read_minutes || body.readMinutes || 3
-        const title = row?.title || body.title || 'Medical Manuscript'
-        db.prepare(
-          `INSERT OR REPLACE INTO ledger (paper_id, journal, specialty, read_at, read_minutes, title)
-           VALUES (?, ?, ?, ?, ?, ?)`,
-        ).run(paperId, journal, specialty, new Date().toISOString(), readMinutes, title)
-      }
-
-      return sendJson(res, 200, {
-        read: !existing,
-        ledgerData: getLedgerData(),
-      })
-    }
-
-    // 6) Toggle Rounds Reading Queue ("Read Next")
-    const queueMatch = pathname.match(/^\/api\/papers\/([^/]+)\/queue$/)
-    if (req.method === 'POST' && queueMatch) {
-      const paperId = decodeURIComponent(queueMatch[1])
-      const existing = db.prepare(`SELECT paper_id FROM paper_queue WHERE paper_id = ?`).get(paperId)
-      if (existing) {
-        db.prepare(`DELETE FROM paper_queue WHERE paper_id = ?`).run(paperId)
-      } else {
-        db.prepare(`INSERT OR REPLACE INTO paper_queue (paper_id) VALUES (?)`).run(paperId)
-      }
-      return sendJson(res, 200, {
-        queued: !existing,
-        queuedPaperIds: getQueuedPaperIds(),
-      })
-    }
-
     // 7) Plugins Management & Custom Open-Access Journal Connector
     if (req.method === 'GET' && pathname === '/api/plugins') {
       return sendJson(res, 200, { plugins: getPlugins() })
+    }
+
+    if (READONLY && (pathname.startsWith('/api/plugins/') && req.method !== 'GET')) {
+      return sendJson(res, 403, {
+        error: 'Journals can be switched on and off for you here; adding new journals is done in the project code.',
+      })
     }
 
     if (req.method === 'POST' && pathname === '/api/plugins/custom') {
@@ -652,6 +627,16 @@ const server = http.createServer(async (req, res) => {
 
     // 8) Live Sync Trigger (all enabled plugins or topic search)
     if (req.method === 'POST' && pathname === '/api/sync') {
+      if (READONLY) {
+        // The hosted archive refreshes itself daily; visitors just get the current state
+        return sendJson(res, 200, {
+          syncedCount: 0,
+          newCount: 0,
+          lastSyncedAt: snapshotBuiltAt(),
+          plugins: getPlugins(),
+          trending: getTrendingSummary(),
+        })
+      }
       const body = await readJsonBody(req)
       const syncResult = await runSync({
         pluginIds: body.pluginIds || null,
@@ -661,132 +646,57 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, syncResult)
     }
 
-    // 9) Library Shelves CRUD
-    if (req.method === 'GET' && pathname === '/api/shelves') {
-      return sendJson(res, 200, { shelves: getShelves() })
-    }
-
-    if (req.method === 'POST' && pathname === '/api/shelves') {
-      const body = await readJsonBody(req)
-      const name = String(body.name || '').trim()
-      if (!name) return sendJson(res, 400, { error: 'Shelf name required' })
-      const count = Number(db.prepare(`SELECT COUNT(*) AS c FROM shelves`).get().c || 0)
-      const id = `shelf-${Date.now().toString(36)}`
-      db.prepare(`INSERT INTO shelves (id, name, roman, sort_order) VALUES (?, ?, ?, ?)`).run(
-        id,
-        name,
-        toRoman(count + 1),
-        count,
-      )
-      return sendJson(res, 201, { shelves: getShelves(), createdId: id })
-    }
-
-    const shelfDeleteMatch = pathname.match(/^\/api\/shelves\/([^/]+)$/)
-    if (req.method === 'DELETE' && shelfDeleteMatch) {
-      const shelfId = decodeURIComponent(shelfDeleteMatch[1])
-      if (shelfId === 'saved') {
-        return sendJson(res, 400, { error: 'Primary Saved Scrolls shelf cannot be removed.' })
-      }
-      db.prepare(`DELETE FROM shelves WHERE id = ?`).run(shelfId)
-      return sendJson(res, 200, { shelves: getShelves() })
-    }
-
-    const shelfToggleMatch = pathname.match(/^\/api\/shelves\/([^/]+)\/toggle$/)
-    if (req.method === 'POST' && shelfToggleMatch) {
-      const shelfId = decodeURIComponent(shelfToggleMatch[1])
-      const body = await readJsonBody(req)
-      const paperId = String(body.paperId || '').trim()
-      if (!paperId) return sendJson(res, 400, { error: 'paperId required' })
-
-      const exists = db
-        .prepare(`SELECT 1 FROM shelf_items WHERE shelf_id = ? AND paper_id = ?`)
-        .get(shelfId, paperId)
-      if (exists) {
-        db.prepare(`DELETE FROM shelf_items WHERE shelf_id = ? AND paper_id = ?`).run(shelfId, paperId)
-      } else {
-        db.prepare(`INSERT OR IGNORE INTO shelf_items (shelf_id, paper_id) VALUES (?, ?)`).run(
-          shelfId,
-          paperId,
-        )
-      }
-      return sendJson(res, 200, { shelves: getShelves(), saved: !exists })
-    }
-
-    // 10) Reading Ledger & Daily Goal
-    if (req.method === 'GET' && pathname === '/api/ledger') {
-      return sendJson(res, 200, getLedgerData())
-    }
-
-    if (req.method === 'PATCH' && pathname === '/api/ledger/goal') {
-      const body = await readJsonBody(req)
-      const goal = Math.max(1, Math.min(50, Number(body.dailyGoal) || getDailyGoal()))
-      db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('daily_goal', ?)`).run(String(goal))
-      return sendJson(res, 200, getLedgerData())
-    }
-
     // 11) Trending Specialties & Journals
     if (req.method === 'GET' && pathname === '/api/trending') {
       return sendJson(res, 200, getTrendingSummary())
     }
 
-    // 12) Persistent Article Highlights & Passage Reading Bookmarks
-    if (req.method === 'GET' && pathname === '/api/highlights') {
-      const paperId = url.searchParams.get('paperId') || ''
-      return sendJson(res, 200, { highlights: getHighlights(paperId) })
+    // Daily refresh on the hosted site: Vercel's scheduler calls this, and it asks Vercel to
+    // rebuild, which fetches the newest papers into a fresh snapshot.
+    if (req.method === 'GET' && pathname === '/api/cron/refresh') {
+      const secret = process.env.CRON_SECRET
+      const hook = process.env.DEPLOY_HOOK_URL || ''
+      if (!secret || req.headers.authorization !== `Bearer ${secret}`) {
+        return sendJson(res, 401, { error: 'Unauthorized' })
+      }
+      if (!hook.startsWith('https://api.vercel.com/')) {
+        return sendJson(res, 500, { error: 'DEPLOY_HOOK_URL is not set' })
+      }
+      const r = await fetch(hook, { method: 'POST', signal: AbortSignal.timeout(15000) })
+      return sendJson(res, r.ok ? 200 : 502, { triggered: r.ok })
     }
 
-    if (req.method === 'POST' && pathname === '/api/highlights') {
-      const body = await readJsonBody(req)
-      const createdId = createHighlight(body)
-      return sendJson(res, 201, {
-        createdId,
-        highlights: getHighlights(body.paperId || ''),
-        allHighlights: getHighlights(),
-      })
-    }
-
-    const hlDeleteMatch = pathname.match(/^\/api\/highlights\/([^/]+)$/)
-    if (req.method === 'DELETE' && hlDeleteMatch) {
-      const hlId = decodeURIComponent(hlDeleteMatch[1])
-      deleteHighlight(hlId)
-      const paperId = url.searchParams.get('paperId') || ''
-      return sendJson(res, 200, {
-        highlights: paperId ? getHighlights(paperId) : [],
-        allHighlights: getHighlights(),
-      })
-    }
-
-    if (req.method === 'GET' && pathname === '/api/bookmarks') {
-      return sendJson(res, 200, { readingBookmarks: getReadingBookmarks() })
-    }
-
-    const bmMatch = pathname.match(/^\/api\/papers\/([^/]+)\/bookmark$/)
-    if (req.method === 'POST' && bmMatch) {
-      const paperId = decodeURIComponent(bmMatch[1])
-      const body = await readJsonBody(req)
-      upsertReadingBookmark({ ...body, paperId })
-      return sendJson(res, 200, { readingBookmarks: getReadingBookmarks() })
-    }
-    if (req.method === 'DELETE' && bmMatch) {
-      const paperId = decodeURIComponent(bmMatch[1])
-      deleteReadingBookmark(paperId)
-      return sendJson(res, 200, { readingBookmarks: getReadingBookmarks() })
-    }
-
-    return sendJson(res, 404, { error: `Unknown API endpoint: ${pathname}` })
+    return sendJson(res, 404, { error: 'Unknown API endpoint' })
   } catch (err) {
     if (err instanceof HttpError) return sendJson(res, err.status, { error: err.message })
     console.error('[clio-api]', err)
     return sendJson(res, 500, { error: 'Internal server error' })
   }
-})
+}
+
+const server = http.createServer(handleRequest)
+
+function snapshotBuiltAt() {
+  try {
+    return db.prepare(`SELECT value FROM settings WHERE key = 'snapshot_built_at'`).get()?.value || null
+  } catch {
+    return null
+  }
+}
 
 // Fetch a paper's full text once, store it in SQLite, and share in-flight requests
 const manuscriptInFlight = new Map()
+const memoryManuscripts = new Map()
 function fetchAndCacheManuscript(paper) {
   if (manuscriptInFlight.has(paper.id)) return manuscriptInFlight.get(paper.id)
+  if (READONLY && memoryManuscripts.has(paper.id)) return Promise.resolve(memoryManuscripts.get(paper.id))
   const job = (async () => {
     const manuscript = await fetchPaperManuscript(paper)
+    if (READONLY) {
+      if (memoryManuscripts.size > 200) memoryManuscripts.delete(memoryManuscripts.keys().next().value)
+      memoryManuscripts.set(paper.id, manuscript)
+      return manuscript
+    }
     db.prepare(
       `INSERT OR REPLACE INTO manuscripts (
         paper_id, source, is_full_text, sections_json, figures_json, references_json
@@ -816,7 +726,7 @@ function fetchAndCacheManuscript(paper) {
 // so opening a paper in the reader is instant instead of waiting on PubMed Central
 let warmingManuscripts = false
 let warmAgain = false
-async function warmManuscriptCache(concurrency = 3) {
+export async function warmManuscriptCache(concurrency = 3, deadline = Infinity) {
   if (warmingManuscripts) {
     warmAgain = true
     return
@@ -836,7 +746,7 @@ async function warmManuscriptCache(concurrency = 3) {
     let next = 0
     let done = 0
     const worker = async () => {
-      while (next < rows.length) {
+      while (next < rows.length && Date.now() < deadline) {
         const row = rows[next++]
         try {
           await fetchAndCacheManuscript(hydratePaperRow(row))
@@ -880,7 +790,8 @@ async function dailyNewestSyncIfDue() {
   }
 }
 
-server.listen(PORT, HOST, () => {
+const isMainModule = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+if (isMainModule && !READONLY) server.listen(PORT, HOST, () => {
   setTimeout(() => dailyNewestSyncIfDue().catch(() => {}), 20000)
   setInterval(() => dailyNewestSyncIfDue().catch(() => {}), 60 * 60 * 1000)
   setTimeout(() => warmManuscriptCache().catch(() => {}), 1500)

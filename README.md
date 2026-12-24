@@ -19,7 +19,7 @@ posts, or read aloud.
 - **Library and ledger**: shelves, a reading queue, and a record of what you've read
 - Works offline on the papers already in your library
 
-## Running it
+## Running it on your computer
 
 Requires **Node.js 24 or newer** (Clio uses Node's built-in SQLite).
 
@@ -35,12 +35,33 @@ On first start Clio creates its database in `server/data/` and fetches papers fr
 Optional settings (API keys for higher rate limits, contact email for API etiquette)
 are listed in [`.env.example`](.env.example).
 
+## Hosting it for free on Vercel
+
+The public site is read-only: each deploy builds a snapshot of the paper database,
+and a daily job triggers a fresh deploy to pull in the newest papers. Visitors' reading
+history, shelves, highlights and journal choices are stored only in their own browser.
+
+1. Sign in at [vercel.com](https://vercel.com) with your GitHub account (the free Hobby plan is enough).
+2. **Add New → Project**, import this repository, and click **Deploy**. Leave the settings as they are:
+   `vercel.json` already sets the build. The first build takes about 10 minutes while it collects papers.
+3. Turn on the daily update:
+   - **Settings → Git → Deploy Hooks**: create a hook (any name, branch `main`) and copy its URL.
+   - **Settings → Environment Variables**: add `DEPLOY_HOOK_URL` (the hook URL) and `CRON_SECRET`
+     (any long random string, e.g. from a password generator).
+   - **Deployments**: redeploy the latest deployment so the variables take effect.
+4. Your site is live at `https://<project-name>.vercel.app`. To use your own domain later,
+   add it under **Settings → Domains** and follow the DNS instructions shown there.
+
+Optional variables are listed in [`.env.example`](.env.example).
+
 ## How it works
 
 - `server/`: a small Node HTTP API with SQLite (full-text search via FTS5).
   `connectors.mjs` talks to the open-access APIs, `manuscripts.mjs` fetches and parses full text
   (PMC JATS XML and publisher pages), `seedData.mjs` lists the built-in journals.
-- `src/`: the React + TypeScript app (Vite, Tailwind, Framer Motion).
+- `src/`: the React + TypeScript app (Vite, Tailwind, Framer Motion). Personal data lives in
+  `src/services/localData.ts` (the browser's localStorage).
+- `scripts/build-snapshot.mjs` builds the hosted database; `api/index.mjs` serves it on Vercel.
 
 Papers come from open-access sources and remain under their publishers' licenses
 (most are CC BY). Clio links back to the original article for every paper.
@@ -49,8 +70,7 @@ The artwork in `public/assets/` is AI-generated.
 
 ## Security
 
-Clio is meant to run locally. See [SECURITY.md](SECURITY.md) for what the API protects
-against and how to report a vulnerability.
+See [SECURITY.md](SECURITY.md) for how the API is protected and how to report a vulnerability.
 
 ## License
 

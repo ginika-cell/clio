@@ -7,7 +7,8 @@
     "dev": "vite",
     "server": "node --no-warnings server/index.mjs",
     "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "build:hosted": "node --no-warnings scripts/build-snapshot.mjs && npm run build"
   },
   "dependencies": {
     "framer-motion": "^12.4.7",
@@ -28,6 +29,6 @@
   "description": "Scroll open-access medical research like a social feed, read full papers, and listen to them.",
   "license": "MIT",
   "engines": {
-    "node": ">=24"
+    "node": "24.x"
   }
 }
