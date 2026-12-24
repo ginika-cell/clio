@@ -37,6 +37,7 @@ import { ClioMark } from '../shared/ClioMark'
 import { JournalLogo } from '../shared/JournalLogo'
 import { ThemeToggle } from '../shared/ThemeToggle'
 import { ReadAloudBar } from './ReadAloudBar'
+import { MobileIsland } from './MobileIsland'
 import { PaperTweetCard } from './PaperTweetCard'
 import { PaperReaderModal } from './PaperReaderModal'
 import { useReadAloud } from '../../hooks/useReadAloud'
@@ -628,7 +629,7 @@ export const ClioAppShell: React.FC<ClioAppShellProps> = ({
         {/* ================================================================
             COLUMN 2: CENTER TIMELINE / ACTIVE VIEW (660px Twitter Width)
             ================================================================ */}
-        <main className="flex-1 min-w-0 max-w-[660px] border-x border-[var(--clio-border)] min-h-screen pb-24 md:pb-16">
+        <main className={`flex-1 min-w-0 max-w-[660px] border-x border-[var(--clio-border)] min-h-screen ${readAloud.activePaper ? 'pb-40' : 'pb-28'} md:pb-16`}>
           {activeTab === 'feed' && (
             <div>
               {/* Sticky Frosted Twitter-Style Tabbed Timeline Header */}
@@ -1727,32 +1728,41 @@ export const ClioAppShell: React.FC<ClioAppShellProps> = ({
         </aside>
       </div>
 
-      {/* Mobile Bottom Navigation Bar (< md) */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 h-[60px] bg-[var(--clio-header-scrolled)] backdrop-blur-xl border-t border-[var(--clio-border)] grid grid-cols-4 px-2 py-1.5">
-        {[
-          { id: 'feed' as AppTab, label: 'Stream', icon: ScrollText },
-          { id: 'library' as AppTab, label: 'Library', icon: BookMarked },
-          { id: 'plugins' as AppTab, label: 'Plugins', icon: Layers },
-          { id: 'ledger' as AppTab, label: 'Ledger', icon: Award },
-        ].map((item) => {
-          const Icon = item.icon
-          const active = activeTab === item.id
-          return (
-            <button
-              key={item.id}
-              onClick={() => switchAppTab(item.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-xl text-[11px] ${
-                active ? 'text-[var(--clio-crimson-bright)] font-medium' : 'text-[var(--clio-muted)]'
-              }`}
-            >
-              <Icon className="w-4 h-4" />
-              <span>{item.label}</span>
-            </button>
-          )
-        })}
-      </nav>
+      {/* Phones: floating island holding the menu and the read-aloud player */}
+      <MobileIsland
+        activeTab={activeTab}
+        onSwitchTab={(tab) => switchAppTab(tab)}
+        showNav={!readerPaper}
+        paper={readAloud.activePaper}
+        isPlaying={readAloud.isPlaying}
+        progressPct={
+          readAloud.segments.length > 0
+            ? Math.round(((readAloud.currentIndex + 1) / readAloud.segments.length) * 100)
+            : 0
+        }
+        onTogglePlay={readAloud.togglePlayPause}
+        fullPlayer={
+          <ReadAloudBar
+            embedded
+            paper={readAloud.activePaper}
+            currentIndex={readAloud.currentIndex}
+            totalSegments={readAloud.segments.length}
+            isPlaying={readAloud.isPlaying}
+            speed={readAloud.speed}
+            voice={readAloud.voice}
+            voices={readAloud.voices}
+            onVoiceChange={readAloud.changeVoice}
+            onTogglePlay={readAloud.togglePlayPause}
+            onPrev={readAloud.prevSegment}
+            onNext={readAloud.nextSegment}
+            onSpeedChange={readAloud.changeSpeed}
+            onOpenReader={(p) => setReaderPaper(p)}
+            onClose={readAloud.stop}
+          />
+        }
+      />
 
-      {/* Floating read-aloud player */}
+      {/* Larger screens: floating read-aloud player */}
       <ReadAloudBar
         paper={readAloud.activePaper}
         currentIndex={readAloud.currentIndex}

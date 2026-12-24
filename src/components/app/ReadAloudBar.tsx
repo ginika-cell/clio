@@ -17,6 +17,8 @@ interface AudioPlayerBarProps {
   onVoiceChange: (v: string) => void
   onOpenReader?: (paper: MedicalPaper) => void
   onClose: () => void
+  /** Rendered inside the phone island instead of floating on its own */
+  embedded?: boolean
 }
 
 const SPEEDS = [1.0, 1.25, 1.5, 0.85]
@@ -36,6 +38,7 @@ export const ReadAloudBar: React.FC<AudioPlayerBarProps> = ({
   onVoiceChange,
   onOpenReader,
   onClose,
+  embedded = false,
 }) => {
   const [voiceMenuOpen, setVoiceMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -65,7 +68,11 @@ export const ReadAloudBar: React.FC<AudioPlayerBarProps> = ({
   return (
     <div
       ref={menuRef}
-      className="fixed bottom-16 md:bottom-5 left-1/2 -translate-x-1/2 z-[60] w-[calc(100%-2rem)] max-w-[440px]"
+      className={
+        embedded
+          ? 'relative w-full'
+          : 'hidden md:block fixed bottom-5 left-1/2 -translate-x-1/2 z-[60] w-[calc(100%-2rem)] max-w-[440px]'
+      }
     >
       {/* Voice menu, opens above the bar */}
       {voiceMenuOpen && (
@@ -109,7 +116,13 @@ export const ReadAloudBar: React.FC<AudioPlayerBarProps> = ({
         </div>
       )}
 
-      <div className="rounded-full clio-capsule border border-[var(--clio-border-strong)] shadow-[0_14px_40px_rgba(0,0,0,0.55)] overflow-hidden">
+      <div
+        className={
+          embedded
+            ? 'rounded-[20px] bg-[var(--clio-surface)] overflow-hidden'
+            : 'rounded-full clio-capsule border border-[var(--clio-border-strong)] shadow-[0_14px_40px_rgba(0,0,0,0.55)] overflow-hidden'
+        }
+      >
         {/* Hairline top progress bar */}
         <div className="h-[2px] w-full bg-[var(--clio-border)]">
           <div
