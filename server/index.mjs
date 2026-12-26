@@ -131,7 +131,13 @@ export async function runSync({ pluginIds = null, topic = '', force = false, new
                  cursor_mark = ?,
                  last_error = NULL
              WHERE id = ?`,
-          ).run(new Date().toISOString(), newest ? plugin.cursorMark || '*' : nextCursor || '*', plugin.id)
+          ).run(
+            new Date().toISOString(),
+            // A newest-first pass keeps the archive position, unless there is none yet: then the
+            // next archive pass continues after this page instead of fetching it again
+            newest && plugin.cursorMark && plugin.cursorMark !== '*' ? plugin.cursorMark : nextCursor || '*',
+            plugin.id,
+          )
         } catch (err) {
           db.prepare(`UPDATE plugins SET last_error = ? WHERE id = ?`).run(
             String(err?.message || err).slice(0, 180),

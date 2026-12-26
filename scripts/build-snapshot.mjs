@@ -1,7 +1,8 @@
 // Builds the read-only database snapshot that the hosted site serves.
 // Runs during every deploy: it pulls the newest papers (and more of the archive), pre-fetches
 // full texts within a time budget, then writes a compact copy to server/snapshot/clio.sqlite.
-// The working database is kept in the build cache so the archive keeps growing between deploys.
+// The working database is kept in the build cache when Vercel offers it, so the archive keeps growing
+// between deploys; without it the build pages back until it has CLIO_TARGET_PAPERS papers.
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -10,6 +11,9 @@ const OUT_DIR = path.resolve('server/snapshot')
 const OUT_FILE = path.join(OUT_DIR, 'clio.sqlite')
 const BUDGET_MS = Number(process.env.CLIO_BUILD_MINUTES || 20) * 60 * 1000
 const started = Date.now()
+const TARGET = Number(process.env.CLIO_TARGET_PAPERS || 4000)
+const MAX_PAGES = Number(process.env.CLIO_BACKFILL_PAGES || 10)
+const BACKFILL_MS = Number(process.env.CLIO_BACKFILL_MINUTES || 8) * 60 * 1000
 
 process.env.CLIO_DATA_DIR = WORK_DIR
 process.env.CLIO_NO_AUTO_WARM = '1'
@@ -24,8 +28,14 @@ console.log(`[snapshot] starting with ${count()} papers`)
 try {
   const newest = await runSync({ force: true, newest: true })
   console.log(`[snapshot] newest papers: +${newest.newCount}`)
-  const deeper = await runSync({ force: true })
-  console.log(`[snapshot] archive backfill: +${deeper.newCount}`)
+  // Page back through each archive until there is a full set, so a build that starts
+  // without the cache (e.g. a manual redeploy) still serves the whole archive
+  const backfillEnd = started + BACKFILL_MS
+  for (let page = 1; page <= MAX_PAGES && count() < TARGET && Date.now() < backfillEnd; page++) {
+    const deeper = await runSync({ force: true })
+    console.log(`[snapshot] archive page ${page}: +${deeper.newCount} (now ${count()})`)
+    if (deeper.newCount === 0) break
+  }
 } catch (err) {
   console.log(`[snapshot] sync problem (continuing with what we have): ${err?.message || err}`)
 }
