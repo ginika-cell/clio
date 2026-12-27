@@ -2,6 +2,8 @@
 
 Scroll open-access medical research like a social feed, read whole papers, and listen to them.
 
+**Live at [cliomed.online](https://www.cliomed.online)**
+
 Clio pulls the latest open-access papers from journals on every continent into one feed.
 Each paper can be read in full in a distraction-free reader, unrolled as a thread of short
 posts, or read aloud.
