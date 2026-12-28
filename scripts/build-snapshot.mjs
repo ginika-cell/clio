@@ -13,6 +13,7 @@ const BUDGET_MS = Number(process.env.CLIO_BUILD_MINUTES || 20) * 60 * 1000
 const started = Date.now()
 const TARGET = Number(process.env.CLIO_TARGET_PAPERS || 4000)
 const MAX_PAGES = Number(process.env.CLIO_BACKFILL_PAGES || 10)
+const MAX_KEEP = Number(process.env.CLIO_MAX_PAPERS || 5000)
 const BACKFILL_MS = Number(process.env.CLIO_BACKFILL_MINUTES || 8) * 60 * 1000
 
 process.env.CLIO_DATA_DIR = WORK_DIR
@@ -42,6 +43,18 @@ try {
 
 await warmManuscriptCache(6, started + BUDGET_MS)
 
+// Keep the hosted copy to the newest MAX_KEEP papers: Vercel caps a deployment at 250 MB,
+// and every stored full text adds to the file
+const extra = count() - MAX_KEEP
+if (extra > 0) {
+  const old = `SELECT id FROM papers ORDER BY published_date ASC, ingested_at ASC LIMIT ${extra}`
+  db.exec(`DELETE FROM manuscripts WHERE paper_id IN (${old})`)
+  db.exec(`DELETE FROM papers_fts WHERE paper_id IN (${old})`)
+  db.exec(`DELETE FROM papers WHERE id IN (${old})`)
+  console.log(`[snapshot] trimmed the ${extra} oldest papers (keeping ${MAX_KEEP})`)
+}
+
+db.exec(`DELETE FROM papers_fts WHERE paper_id NOT IN (SELECT id FROM papers)`)
 db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('snapshot_built_at', ?)`).run(new Date().toISOString())
 db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
 

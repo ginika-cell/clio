@@ -162,6 +162,14 @@ if (!READONLY) db.exec(`
   );
 `)
 
+// Papers stored before dates were clamped may carry a future issue date: use the day they were collected
+if (!READONLY) {
+  db.prepare(
+    `UPDATE papers SET published_date = substr(ingested_at, 1, 10)
+     WHERE published_date > date('now') AND ingested_at IS NOT NULL`,
+  ).run()
+}
+
 try {
   db.exec(`ALTER TABLE papers ADD COLUMN image_url TEXT`)
 } catch {
@@ -203,6 +211,12 @@ export function safeHttpUrl(value) {
   }
 }
 
+// A paper can't come out after today: clamp issue dates set in the future
+function notInFuture(date) {
+  const today = new Date().toISOString().slice(0, 10)
+  return date && date > today ? today : date
+}
+
 export function upsertPaper(paper) {
   const doi = normalizeDoi(paper.doi) || null
   const titleNorm = normalizeTitleKey(paper.title)
@@ -215,6 +229,12 @@ export function upsertPaper(paper) {
   if (existing) {
     // Merge richest metadata without creating duplicate tweets
     const mergedCitations = Math.max(existing.citations || 0, paper.citations || 0)
+    // Keep the earliest real date: corrects papers first stored under a later issue date
+    const incomingDate = notInFuture(paper.publishedDate)
+    const mergedDate =
+      incomingDate && (!existing.published_date || incomingDate < existing.published_date)
+        ? incomingDate
+        : existing.published_date
     const mergedPdf = existing.oa_pdf_url || paper.oaPdfUrl || null
     const mergedPmcid = existing.pmcid || paper.pmcid || null
     const mergedPmid = existing.pmid || paper.pmid || null
@@ -236,6 +256,7 @@ export function upsertPaper(paper) {
     db.prepare(
       `UPDATE papers
        SET citations = ?,
+           published_date = ?,
            oa_pdf_url = ?,
            pmcid = ?,
            pmid = ?,
@@ -245,6 +266,7 @@ export function upsertPaper(paper) {
        WHERE id = ?`,
     ).run(
       mergedCitations,
+      mergedDate,
       mergedPdf,
       mergedPmcid,
       mergedPmid,
@@ -274,7 +296,7 @@ export function upsertPaper(paper) {
     paper.title,
     titleNorm,
     JSON.stringify(paper.authors || []),
-    paper.publishedDate,
+    notInFuture(paper.publishedDate),
     paper.specialty,
     paper.evidenceLevel,
     paper.sampleSize || null,

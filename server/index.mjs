@@ -113,7 +113,8 @@ export async function runSync({ pluginIds = null, topic = '', force = false, new
           const { papers, nextCursor } = await fetchPluginPapers(plugin, {
             topic,
             cursorMark: topic || newest ? '*' : plugin.cursorMark || '*',
-            pageSize: topic ? 25 : 40,
+            pageSize: topic ? 25 : newest ? 80 : 40,
+            newest: newest && !topic,
           })
 
           fetchedTotal += papers.length

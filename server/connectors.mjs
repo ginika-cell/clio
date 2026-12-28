@@ -147,7 +147,16 @@ function finalizePaperRecord(raw, plugin) {
 // ============================================================================
 // 1. EUROPE PMC CONNECTOR (Also powers JAMA Open, Lancet OA, Comms Med, Custom)
 // ============================================================================
-export async function fetchEuropePmc(plugin, { topic = '', cursorMark = '*', pageSize = 18 } = {}) {
+// The day a paper actually went online: the earliest of its e-publication, first-publication and
+// Europe PMC index dates. Journals often give papers a future issue date (e.g. next February).
+function onlineDate(item) {
+  const dates = [item.electronicPublicationDate, item.firstPublicationDate, item.firstIndexDate]
+    .filter((d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d))
+    .sort()
+  return dates[0] || (item.pubYear ? `${item.pubYear}-01-01` : undefined)
+}
+
+export async function fetchEuropePmc(plugin, { topic = '', cursorMark = '*', pageSize = 18, newest = false } = {}) {
   const cfg = plugin.config || {}
   let baseQuery =
     cfg.query ||
@@ -165,7 +174,9 @@ export async function fetchEuropePmc(plugin, { topic = '', cursorMark = '*', pag
     format: 'json',
     pageSize: String(pageSize),
     cursorMark: cursorMark || '*',
-    sort: 'P_PDATE_D desc',
+    // The newest pass asks for the papers most recently added to Europe PMC; sorting by publication
+    // date would put ahead-of-print papers carrying future issue dates on top and miss today's releases
+    sort: newest ? 'FIRST_IDATE_D desc' : 'P_PDATE_D desc',
   })
 
   const res = await fetchWithTimeout(`https://www.ebi.ac.uk/europepmc/webservices/rest/search?${params}`)
@@ -196,7 +207,7 @@ export async function fetchEuropePmc(plugin, { topic = '', cursorMark = '*', pag
           rawAbstract: item.abstractText,
           journal: item.journalInfo?.journal?.title || item.journalTitle || plugin.name,
           authors,
-          publishedDate: item.firstPublicationDate || (item.pubYear ? `${item.pubYear}-01-01` : undefined),
+          publishedDate: onlineDate(item),
           doi: item.doi,
           pmid: item.pmid,
           pmcid,
