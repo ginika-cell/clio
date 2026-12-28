@@ -735,7 +735,8 @@ function fetchAndCacheManuscript(paper) {
 // so opening a paper in the reader is instant instead of waiting on PubMed Central
 let warmingManuscripts = false
 let warmAgain = false
-export async function warmManuscriptCache(concurrency = 3, deadline = Infinity) {
+// newestLimit: only pre-fetch among the newest N papers (older ones load from the archive when opened)
+export async function warmManuscriptCache(concurrency = 3, deadline = Infinity, newestLimit = -1) {
   if (warmingManuscripts) {
     warmAgain = true
     return
@@ -744,12 +745,12 @@ export async function warmManuscriptCache(concurrency = 3, deadline = Infinity) 
   try {
     const rows = db
       .prepare(
-        `SELECT p.* FROM papers p
+        `SELECT p.* FROM (SELECT * FROM papers ORDER BY published_date DESC LIMIT ?) p
          LEFT JOIN manuscripts m ON m.paper_id = p.id
          WHERE m.paper_id IS NULL
          ORDER BY p.published_date DESC`,
       )
-      .all()
+      .all(newestLimit)
     if (!rows.length) return
     console.log(`[clio-api] Pre-fetching full text for ${rows.length} papers...`)
     let next = 0

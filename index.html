@@ -2,6 +2,17 @@
 <html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
+    <!-- Google Analytics (GA4). Page changes inside the app are counted automatically
+         (enhanced measurement, "page changes based on browser history events"). -->
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-N27ED8Y45H"></script>
+    <script>
+      window.dataLayer = window.dataLayer || []
+      function gtag() {
+        dataLayer.push(arguments)
+      }
+      gtag('js', new Date())
+      gtag('config', 'G-N27ED8Y45H')
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Clio - Doomscroll Medical Papers</title>
     <meta name="description" content="Open-access medical papers from 27 archives worldwide, in a feed you can read, hear and highlight." />

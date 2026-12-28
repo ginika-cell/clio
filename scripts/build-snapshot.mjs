@@ -13,7 +13,11 @@ const BUDGET_MS = Number(process.env.CLIO_BUILD_MINUTES || 20) * 60 * 1000
 const started = Date.now()
 const TARGET = Number(process.env.CLIO_TARGET_PAPERS || 4000)
 const MAX_PAGES = Number(process.env.CLIO_BACKFILL_PAGES || 10)
-const MAX_KEEP = Number(process.env.CLIO_MAX_PAPERS || 5000)
+// Vercel caps a deployment at 250 MB. A listed paper (title, abstract, picture link) takes ~10 KB;
+// a stored full text ~40 KB. So keep many papers listed, but store full text only for the newest:
+// older ones are fetched from the archive the moment someone opens them.
+const MAX_KEEP = Number(process.env.CLIO_MAX_PAPERS || 12000)
+const MAX_FULLTEXT = Number(process.env.CLIO_MAX_FULLTEXT || 1500)
 const BACKFILL_MS = Number(process.env.CLIO_BACKFILL_MINUTES || 8) * 60 * 1000
 
 process.env.CLIO_DATA_DIR = WORK_DIR
@@ -41,10 +45,17 @@ try {
   console.log(`[snapshot] sync problem (continuing with what we have): ${err?.message || err}`)
 }
 
-await warmManuscriptCache(6, started + BUDGET_MS)
+await warmManuscriptCache(6, started + BUDGET_MS, MAX_FULLTEXT)
 
-// Keep the hosted copy to the newest MAX_KEEP papers: Vercel caps a deployment at 250 MB,
-// and every stored full text adds to the file
+// Drop stored full texts beyond the newest MAX_FULLTEXT papers (the papers themselves stay listed)
+const dropped = db
+  .prepare(
+    `DELETE FROM manuscripts WHERE paper_id NOT IN (SELECT id FROM papers ORDER BY published_date DESC LIMIT ?)`,
+  )
+  .run(MAX_FULLTEXT).changes
+if (dropped) console.log(`[snapshot] ${dropped} older papers will load their full text from the archive when opened`)
+
+// Only past MAX_KEEP papers are the oldest removed from the list altogether
 const extra = count() - MAX_KEEP
 if (extra > 0) {
   const old = `SELECT id FROM papers ORDER BY published_date ASC, ingested_at ASC LIMIT ${extra}`
