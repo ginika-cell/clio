@@ -16,6 +16,7 @@ import { clioApi } from '../../services/clioApi'
 import { resolvePaperImage } from '../../utils/paperVisuals'
 import { JournalAvatar } from '../shared/JournalLogo'
 import { clioAudio } from '../../utils/audio'
+import { paperParams, track } from '../../utils/analytics'
 
 interface PaperTweetCardProps {
   paper: MedicalPaper
@@ -150,6 +151,7 @@ export const PaperTweetCard: React.FC<PaperTweetCardProps> = ({
   const openThread = () => {
     const next = !threadOpen
     setThreadOpen(next)
+    if (next) track('open_thread', paperParams(paper))
     if (!next || threadIsFull || threadLoading) return
     if (!threadPosts) setThreadPosts(buildAbstractThread(paper))
     setThreadLoading(true)

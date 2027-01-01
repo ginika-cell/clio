@@ -40,6 +40,7 @@ import {
 import { resolvePaperImage } from '../../utils/paperVisuals'
 import { JournalAvatar } from '../shared/JournalLogo'
 import { clioAudio } from '../../utils/audio'
+import { paperParams, track } from '../../utils/analytics'
 
 type ReaderFontFamily = 'serif' | 'sans' | 'mono'
 type ReaderLineHeight = 'compact' | 'relaxed' | 'spacious'
@@ -1036,7 +1037,10 @@ export const PaperReaderModal: React.FC<PaperReaderModalProps> = ({
               href={pdfHref}
               target="_blank"
               rel="noopener noreferrer"
-              onClick={() => clioAudio.playClick()}
+              onClick={() => {
+                clioAudio.playClick()
+                track('open_pdf', paperParams(paper))
+              }}
               title="Open the original PDF in a new tab"
               aria-label="Open the original PDF in a new tab"
               className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs border ${surf.card} ${surf.border} hover:border-[#C6A15B]/60`}

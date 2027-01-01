@@ -2,16 +2,21 @@
 <html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
-    <!-- Google Analytics (GA4). Page changes inside the app are counted automatically
-         (enhanced measurement, "page changes based on browser history events"). -->
-    <script async src="https://www.googletagmanager.com/gtag/js?id=G-N27ED8Y45H"></script>
+    <!-- Google Analytics (GA4), on the real site only (not local copies). Page changes inside the app
+         are counted automatically (enhanced measurement, "page changes based on browser history events"). -->
     <script>
       window.dataLayer = window.dataLayer || []
       function gtag() {
         dataLayer.push(arguments)
       }
-      gtag('js', new Date())
-      gtag('config', 'G-N27ED8Y45H')
+      if (/(^|\.)cliomed\.online$|\.vercel\.app$/.test(location.hostname)) {
+        var ga = document.createElement('script')
+        ga.async = true
+        ga.src = 'https://www.googletagmanager.com/gtag/js?id=G-N27ED8Y45H'
+        document.head.appendChild(ga)
+        gtag('js', new Date())
+        gtag('config', 'G-N27ED8Y45H')
+      }
     </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Clio - Doomscroll Medical Papers</title>

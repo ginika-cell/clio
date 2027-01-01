@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CURATED_PAPERS, DEFAULT_PLUGINS } from '../data/curatedPapers'
 import { clioApi } from '../services/clioApi'
 import { localData } from '../services/localData'
+import { track } from '../utils/analytics'
 import {
   FeedTab,
   HighlightColor,
@@ -430,6 +431,32 @@ export function useClioStore() {
     shelves.forEach((s) => s.paperIds.forEach((id) => set.add(id)))
     return set
   }, [shelves])
+
+  // Analytics: report when something is added (read, queued, saved, highlighted).
+  // Watching the totals catches every button and shortcut that does it, and skips the first load.
+  const prevCounts = useRef<Record<string, number> | null>(null)
+  useEffect(() => {
+    const now = {
+      mark_read: ledgerStats.entries.length,
+      add_to_queue: queuedIdsList.length,
+      save_paper: savedPaperIds.size,
+      create_highlight: allHighlights.length,
+    }
+    const prev = prevCounts.current
+    prevCounts.current = now
+    if (!prev) return
+    for (const [event, n] of Object.entries(now)) {
+      if (n > (prev[event] ?? n)) track(event)
+    }
+  }, [ledgerStats.entries.length, queuedIdsList.length, savedPaperIds.size, allHighlights.length])
+
+  // Analytics: searches, once the visitor stops typing
+  useEffect(() => {
+    const q = searchQuery.trim()
+    if (q.length < 3) return
+    const t = window.setTimeout(() => track('search', { search_term: q.slice(0, 100) }), 1500)
+    return () => window.clearTimeout(t)
+  }, [searchQuery])
 
   const toggleSaveToShelf = useCallback((paperId: string, shelfId = 'saved') => {
     setShelves((prev) =>

@@ -5,6 +5,10 @@ import { AppTab, ClioAppShell } from './components/app/ClioAppShell'
 import { NotFoundPage } from './components/shared/NotFoundPage'
 import { useClioStore } from './hooks/useClioStore'
 import { useTheme } from './hooks/useTheme'
+import { setPageTitle, track } from './utils/analytics'
+
+// The first page view (sent when Google's tag loads) should carry the right title too
+setPageTitle(window.location.pathname)
 
 type RouteState =
   | { view: 'landing' }
@@ -35,6 +39,7 @@ export function App() {
 
   useEffect(() => {
     const onPopState = () => {
+      setPageTitle(window.location.pathname)
       setRoute(parseRoute(window.location.pathname))
       window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
     }
@@ -44,6 +49,7 @@ export function App() {
 
   const navigate = useCallback((path: string) => {
     if (window.location.pathname !== path) {
+      setPageTitle(path)
       window.history.pushState({}, '', path)
     }
     setRoute(parseRoute(path))
@@ -52,6 +58,7 @@ export function App() {
 
   const handleEnterApp = useCallback(
     (tab: AppTab = 'feed') => {
+      track('enter_app', { destination: tab })
       navigate(TAB_PATHS[tab])
     },
     [navigate],
@@ -60,6 +67,7 @@ export function App() {
   const handleTabRouteChange = useCallback((tab: AppTab) => {
     const path = TAB_PATHS[tab]
     if (window.location.pathname !== path) {
+      setPageTitle(path)
       window.history.pushState({}, '', path)
     }
     setRoute({ view: 'app', tab })

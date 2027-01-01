@@ -42,6 +42,7 @@ import { PaperTweetCard } from './PaperTweetCard'
 import { PaperReaderModal } from './PaperReaderModal'
 import { useReadAloud } from '../../hooks/useReadAloud'
 import { clioAudio } from '../../utils/audio'
+import { paperParams, setReaderTitle, track } from '../../utils/analytics'
 
 export type AppTab = 'feed' | 'library' | 'plugins' | 'ledger'
 
@@ -197,6 +198,15 @@ export const ClioAppShell: React.FC<ClioAppShellProps> = ({
   const [audioOn, setAudioOn] = useState(clioAudio.enabled)
   const [focusedIdx, setFocusedIdx] = useState<number>(-1)
   const readAloud = useReadAloud()
+
+  // Analytics + tab title: a paper opened in the reader, a paper started reading aloud
+  useEffect(() => {
+    setReaderTitle(readerPaper?.title ?? null, window.location.pathname)
+    if (readerPaper) track('open_paper', paperParams(readerPaper))
+  }, [readerPaper?.id])
+  useEffect(() => {
+    if (readAloud.activePaper) track('listen', paperParams(readAloud.activePaper))
+  }, [readAloud.activePaper?.id])
 
   // Custom Open-Access Journal Plugin Builder State
   const [showCustomForm, setShowCustomForm] = useState(false)
